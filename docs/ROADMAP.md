@@ -118,6 +118,32 @@ Keeps the service running while the fix is written, merged and deployed.
 - Database: only parameters reloadable without a restart (e.g. `work_mem` per role);
   `shared_buffers` and anything requiring a primary restart stays in an MR with human review
 
+## After phase 6 — Static fetch analysis (`lint`)
+Finds EAGER associations in the source, before any deployment; the runtime profile then chooses the fix and
+the prover decides. Planned as a command of `analyzer` (no new module); phase 7 keeps its number.
+- Static, the main detection: to-one associations left EAGER (default or explicit) and where they are read
+  (services, mappers), with three answers: never read, read, undetermined (entity serialized directly by
+  Jackson, reflection mappers such as ModelMapper / `BeanUtils`)
+  - first version: calls to the getter in the whole application; then per endpoint, with a call graph
+  - usable on a pull request: warnings only, on the changed lines
+- Runtime (the agent's `USELESS_EAGER` and profile, kept): how often the association is read and what it costs
+  per endpoint, to prioritize, settle the undetermined cases and choose the candidate fix:
+
+| Observed on the endpoint | Candidate fix |
+|---|---|
+| never read | `LAZY` alone |
+| read on almost every request | `LAZY` + `JOIN FETCH` or `@EntityGraph` on that query |
+| rarely read | `LAZY` alone, the occasional load is accepted |
+| often read, few distinct targets | `LAZY` + `@BatchSize` or second-level cache, compared with `JOIN FETCH` |
+| entity mostly loaded by id, association almost always read | none: keep EAGER (`find` already joins) |
+
+- `LAZY` applies to the whole application: the other endpoints reading the association get their own fetch, and
+  are replayed too (no new N+1, no `LazyInitializationException`)
+- Prover: candidates replayed before / after and compared; the profile only measures the current code, so it
+  suggests a fix but never proves it
+- Later, other rules visible in the code: `open-in-view` left to its default, `JOIN FETCH` of a collection with
+  a `Pageable`
+
 ## Phase 7 — Kubernetes operator
 - `FlairQuery` CRD (target by labels, thresholds, base packages, associated database)
 - Admission webhook injecting the agent (replaces the manual initContainer)
