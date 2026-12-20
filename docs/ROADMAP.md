@@ -87,9 +87,9 @@ I1-I4 and I6 detected (I6 with the `pool-overflow` overlay), I5 not triggered on
 clean. Step 3 (`prove-infra`, the infrastructure prover) done: each recommendation becomes a Kustomize patch,
 replayed in the throwaway namespace `fq-prove` (workloads restarted cold, database first, same timed load), the
 patches proven stacked (CPU first, requests last) against the latest accepted measurement, a control phase
-measuring the replay's own noise; on kind, profile S: I1-I4 accepted (I3 in two steps, 500m -> 1 -> 2), I5
-inconclusive (resolved by I4), I6 rejected on `pool-overflow` on a p95 within the replay's own noise (open: judge
-a regression against the control's drift, and replay a rollout for I6). Next: step 4, the Kustomize merge requests through
+measuring the replay's own noise, which the latencies are judged against; on kind, profile S: I1-I4 accepted (I3 in two steps, 500m -> 1 -> 2), I5
+inconclusive (resolved by I4), I6 accepted on `pool-overflow` (pool 20 -> 10, sized for the pod a rolling update adds):
+a rolling update under load gets stuck without the patch and completes with it. Next: step 4, the Kustomize merge requests through
 `mr`/`publish`, then the scorecard and release 0.6.0.
 - API pods: requests/limits from the real p95, CPU throttling, JVM heap/GC,
   `MaxRAMPercentage` consistent with the memory limit; VPA in recommendation mode as a source

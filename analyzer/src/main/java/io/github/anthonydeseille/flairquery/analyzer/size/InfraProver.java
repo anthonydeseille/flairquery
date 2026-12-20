@@ -28,13 +28,16 @@ import java.util.StringJoiner;
  *   <li><b>baseline</b>: the application workloads (every Deployment but FlairQuery's own collector and store) are
  *       stopped, then started cold with the overlay as is, the same load is played (timed per request), and the
  *       collector's measurements over the phase are sized ({@link Sizer});</li>
+ *   <li>a <b>control</b> phase: the baseline again, its drift from the first one being the replay's own noise, which
+ *       the latencies are judged with;</li>
  *   <li>one <b>candidate</b> phase per finding of the baseline, in {@link #ORDER} (a starved CPU distorts every
  *       other measurement, the requests depend on the usage after the other changes): the overlay plus every patch
  *       accepted so far plus the finding's Kustomize patch ({@link InfraPatches}), computed on the latest accepted
  *       measurement (the reference) and judged against it ({@link InfraJudge}). An accepted patch makes its
  *       measurement the new reference: patches are proven together, as they would be merged (a smaller heap only
  *       holds with enough CPU for the GC). A finding no longer reported on the reference is inconclusive;</li>
- *   <li>a <b>control</b> phase: the baseline again, its drift from the first one reported (the replay's own noise);</li>
+ *   <li>for a pool finding, the phases end (measurements taken) with a rolling update of the pooled workloads under
+ *       load: that is when old and new pods together exhaust the connections;</li>
  *   <li>the namespace and its cluster-scoped objects are deleted, even on failure (unless {@code keep}).</li>
  * </ol>
  * Writes the patches, the overlays, every measurement, {@code report.json} and {@code proofs.md}.
@@ -68,6 +71,8 @@ public final class InfraProver {
     private final Options o;
     private final Kube kube;
     private final Instant started = Instant.now();
+    /** Pooled Deployments restarted under load at the end of each phase, until the pool finding is judged. */
+    private List<String> rolling = List.of();
 
     public InfraProver(Options options, String kubectl, String context) {
         this.o = options;
@@ -92,13 +97,20 @@ public final class InfraProver {
         Runtime.getRuntime().addShutdownHook(hook);
         try {
             setup(baseItems, cycled);
-            InfraMeasurement baseline = phase("baseline", baseItems, cycled);
+            InfraMeasurement baseline = phase("baseline", baseItems, cycled, true);
             print(baseline);
             if (baseline.errors() > 0 && baseline.rollouts().values().stream().allMatch(InfraMeasurement.Rollout::complete)) {
                 // everything rolled out, yet requests fail: the replay itself is broken (data lost, wrong URL)
                 throw new IOException(baseline.errors() + " request(s) failed in the baseline although every workload "
                         + "rolled out: replay environment broken, nothing can be proven (see measurements/baseline.json)");
             }
+
+            log("control: the baseline again (the replay's own noise)");
+            InfraMeasurement control = phase("baseline-control", baseItems, cycled, false);
+            ObjectNode drift = InfraJudge.drift(baseline, control);
+            Map<String, Double> noise = InfraJudge.noise(baseline, control);
+            drift.set("p95RelativeDifference", JSON.valueToTree(noise));
+            log("  drift: " + drift);
 
             List<Map<String, Object>> proofs = new ArrayList<>();
             List<InfraPatches.Patch> accepted = new ArrayList<>();
@@ -150,13 +162,13 @@ public final class InfraProver {
                     List<ObjectNode> items = render(overlay(phaseName, stack));
                     InfraMeasurement candidate;
                     try {
-                        candidate = phase(phaseName, items, cycled);
+                        candidate = phase(phaseName, items, cycled, true);
                     } catch (PatchRefused e) {
                         skip(proof, "REJECTED", "patch refused by the API server: " + e.getMessage());
                         break;
                     }
                     print(candidate);
-                    Verdict v = InfraJudge.judge(List.of(f), reference, candidate);
+                    Verdict v = InfraJudge.judge(List.of(f), reference, candidate, noise);
                     verdict(proof, v);
                     if (!v.accepted()) break;
                     accepted.clear();
@@ -165,11 +177,8 @@ public final class InfraProver {
                     current = Relocation.deployments(items);
                     if (!v.report().path("stillReported").asBoolean()) break;   // otherwise: next step on top
                 }
+                if (first.rule().equals(Sizer.Rule.POOL_EXCEEDS_CONNECTIONS.name())) rolling = List.of();   // judged
             }
-            log("control: the baseline again (the replay's own noise)");
-            InfraMeasurement control = phase("baseline-control", baseItems, cycled);
-            ObjectNode drift = InfraJudge.drift(baseline, control);
-            log("  drift: " + drift);
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("patches", accepted.stream().map(InfraPatches.Patch::findingId).toList());
             result.put("measuredIn", reference.phase());
@@ -227,8 +236,8 @@ public final class InfraProver {
         }
     }
 
-    /** Application workloads stopped, then started cold with {@code items}, load, measurement. */
-    InfraMeasurement phase(String name, List<ObjectNode> items, List<String> cycled) throws Exception {
+    /** Application workloads stopped, then started cold with {@code items}, load, measurement, rolling update. */
+    InfraMeasurement phase(String name, List<ObjectNode> items, List<String> cycled, boolean roll) throws Exception {
         log("phase " + name + ": stopping " + cycled);
         kube.run(null, Duration.ofMinutes(1), withArgs(List.of("-n", o.namespace(), "scale", "--replicas=0"),
                 cycled.stream().map(d -> "deployment/" + d).toList()));
@@ -271,11 +280,57 @@ public final class InfraProver {
         List<SizingFinding> findings = new Sizer(window, null).size(infra, temp);
         Map<String, InfraMeasurement.Rollout> named = new LinkedHashMap<>();
         rollouts.forEach((k, v) -> named.put("Deployment/" + k, v));
+        if (name.equals("baseline")) rolling = pooled(findings, o.only()).stream().filter(cycled::contains).toList();
+        InfraMeasurement.RollingUpdate update = roll && !rolling.isEmpty() ? rollingUpdate() : null;
         InfraMeasurement m = new InfraMeasurement(name, window, infra, temp, findings, load.latencies(),
-                load.requests(), load.errors(), named);
+                load.requests(), load.errors(), named, update);
         Files.createDirectories(o.out().resolve("measurements"));
         JSON.writeValue(o.out().resolve("measurements").resolve(name + ".json").toFile(), m);
         return m;
+    }
+
+    /** Deployments holding the pools of the finding to prove, none when there is no such finding. */
+    static List<String> pooled(List<SizingFinding> findings, Set<String> only) {
+        List<String> names = new ArrayList<>();
+        for (SizingFinding f : findings) {
+            if (!f.rule().equals(Sizer.Rule.POOL_EXCEEDS_CONNECTIONS.name())) continue;
+            if (!only.isEmpty() && !only.contains(f.id())) continue;
+            for (JsonNode p : JSON.valueToTree(f.evidence()).path("pools")) {
+                String w = p.path("workload").asText();
+                if (w.startsWith("Deployment/")) names.add(w.substring("Deployment/".length()));
+            }
+        }
+        return names;
+    }
+
+    /** Restarts the pooled workloads one pod after the other while the load plays. */
+    private InfraMeasurement.RollingUpdate rollingUpdate() throws Exception {
+        log("  rolling update of " + rolling + " under load");
+        Instant t0 = Instant.now();
+        long refused = refusedConnections();
+        startLoad(1_000_000);   // until the rollout ends
+        kube.run(null, Duration.ofMinutes(1), withArgs(List.of("-n", o.namespace(), "rollout", "restart"),
+                rolling.stream().map(d -> "deployment/" + d).toList()));
+        Map<String, InfraMeasurement.Rollout> r = rollouts(rolling);
+        Thread.sleep(5000);   // requests served by the new pods alone
+        InfraMeasurement.Load load = InfraMeasurement.Load.parse(kube.run(null, Duration.ofMinutes(1), "-n",
+                o.namespace(), "logs", "job/" + LOAD_JOB));
+        long refusedNow = refusedConnections() - refused;
+        kube.exec(null, Duration.ofMinutes(2), "-n", o.namespace(), "delete", "job", LOAD_JOB, "--ignore-not-found",
+                "--wait=true");
+        if (load.requests() == 0) throw new IOException("no request played during the rolling update");
+        InfraMeasurement.RollingUpdate u = new InfraMeasurement.RollingUpdate(r, refusedNow, load.requests(),
+                load.serverErrors(), load.errors() - load.serverErrors(), Duration.between(t0, Instant.now()).toSeconds());
+        log("  " + u.detail());
+        return u;
+    }
+
+    /** Connections refused for lack of slots (SQLSTATE 53300) in PostgreSQL's JSON log so far. */
+    private long refusedConnections() throws Exception {
+        String out = kube.run(null, Duration.ofMinutes(2), "-n", o.namespace(), "exec", "deployment/" + o.database(), "--",
+                "sh", "-c", "ls \"$PGDATA\"/log/*.json >/dev/null && cat \"$PGDATA\"/log/*.json "
+                        + "| { grep -c '\"state_code\":\"53300\"' || true; }");
+        return Long.parseLong(out.strip());
     }
 
     private void apply(List<ObjectNode> items) throws Exception {
@@ -341,9 +396,19 @@ public final class InfraProver {
         throw new IOException("pods of " + deployment + " still running 3 min after scaling it to 0");
     }
 
+    static final String LOAD_JOB = "fq-prove-load";
+
     /** Runs the load job, returns its output. */
     private String load() throws Exception {
-        String name = "fq-prove-load";
+        startLoad(o.rounds() + 1);
+        String status = waitJob(LOAD_JOB, LOAD_TIMEOUT);
+        String out = kube.exec(null, Duration.ofMinutes(1), "-n", o.namespace(), "logs", "job/" + LOAD_JOB).out();
+        if (status.equals("timed out")) throw new IOException("load did not finish in " + LOAD_TIMEOUT.toMinutes() + " min");
+        return out;   // a failed job (requests not answered) is a measurement, not an error
+    }
+
+    private void startLoad(int rounds) throws Exception {
+        String name = LOAD_JOB;
         kube.exec(null, Duration.ofMinutes(2), "-n", o.namespace(), "delete", "job", name, "--ignore-not-found",
                 "--wait=true");
         ObjectNode job = JSON.createObjectNode().put("apiVersion", "batch/v1").put("kind", "Job");
@@ -352,10 +417,11 @@ public final class InfraProver {
         ObjectNode spec = job.putObject("spec").put("backoffLimit", 0);
         ObjectNode tpl = spec.putObject("template");
         tpl.putObject("metadata").putObject("labels").put("app.kubernetes.io/name", name);
-        ObjectNode pod = tpl.putObject("spec").put("restartPolicy", "Never");
+        ObjectNode pod = tpl.putObject("spec").put("restartPolicy", "Never")
+                .put("terminationGracePeriodSeconds", 1);
         ObjectNode c = pod.putArray("containers").addObject().put("name", "load").put("image", "flairquery/tools:dev")
                 .put("imagePullPolicy", "IfNotPresent");
-        c.putArray("command").add("bash").add("/traffic/traffic.sh").add(o.loadUrl()).add(Integer.toString(o.rounds() + 1));
+        c.putArray("command").add("bash").add("/traffic/traffic.sh").add(o.loadUrl()).add(Integer.toString(rounds));
         c.putArray("env").addObject().put("name", "FQ_TRAFFIC_TIMINGS").put("value", "1");
         c.putArray("volumeMounts").addObject().put("name", "traffic").put("mountPath", "/traffic");
         ObjectNode res = c.putObject("resources");
@@ -363,10 +429,6 @@ public final class InfraProver {
         res.putObject("limits").put("cpu", "500m").put("memory", "128Mi");
         pod.putArray("volumes").addObject().put("name", "traffic").putObject("configMap").put("name", "fq-prove-traffic");
         kube.run(job.toString(), Duration.ofMinutes(1), "apply", "-f", "-");
-        String status = waitJob(name, LOAD_TIMEOUT);
-        String out = kube.exec(null, Duration.ofMinutes(1), "-n", o.namespace(), "logs", "job/" + name).out();
-        if (status.equals("timed out")) throw new IOException("load did not finish in " + LOAD_TIMEOUT.toMinutes() + " min");
-        return out;   // a failed job (requests not answered) is a measurement, not an error
     }
 
     /** "succeeded", "failed" or "timed out". */
@@ -506,6 +568,18 @@ public final class InfraProver {
             if (p.path("status").asText().equals("ACCEPTED")) accepted.add(p.path("finding").asText());
             List<String> why = new ArrayList<>();
             p.path("reasons").forEach(x -> why.add(x.asText()));
+            for (JsonNode c : p.path("report").path("checks")) {
+                if (why.isEmpty() && c.path("check").asText().equals("rolling update under load")) {
+                    why.add("every check passed; rolling update under load: " + c.path("detail").asText());
+                }
+            }
+            JsonNode unproven = p.path("report").path("latencyWithinNoise");
+            if (!unproven.isEmpty()) {
+                if (why.isEmpty()) why.add("every check passed");
+                List<String> paths = new ArrayList<>();
+                unproven.forEach(x -> paths.add(x.asText()));
+                why.add("p95 inconclusive, within the replay's noise: " + String.join("; ", paths));
+            }
             sb.append("| ").append(p.path("rule").asText()).append(" `").append(p.path("target").asText()).append('`')
                     .append(p.has("step") ? " (step " + p.path("step").asInt() + ")" : "").append(" | ")
                     .append(p.path("change").asText("—")).append(" | ").append(p.path("status").asText()).append(" | ")

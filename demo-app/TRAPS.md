@@ -59,7 +59,7 @@ refused connection and, for I4, `temp_blks_written` = 0 on trap 7.
 | I3 | ✅ DETECTED: 11 % throttled under load at 85 % of the limit (marginal: the strong signal is the startup) | ✅ DETECTED: 100 % throttled during a 77 s startup | CPU limit `1` |
 | I4 | ✅ DETECTED: 3.4 GB of temporary files, trap 7's sort spilling ~20 MB per call | ✅ DETECTED | `ALTER ROLE flairquery SET work_mem = '32MB'` (the memory budget caps it: trap 7's code fix remains the real remedy) |
 | I5 | ⏸ NOT TRIGGERED: 49 MB of data fit in 32 MB of shared_buffers + the OS cache (hit ratio 97.7-100 %); visible on profile M (hit ratio 38 % measured on 2026-11-24) | ⏸ NOT TRIGGERED | (profile M: `shared_buffers` 256MB, `effective_cache_size` 768MB, restart) |
-| I6 | — not deployed | ✅ DETECTED: the rollout stuck on `FATAL: sorry, too many clients already`; pools 10 + 20 + 20 + 20 (one crashing pod) = 70 > 43 left by PostgreSQL | `HIKARI_MAX_POOL` 10 for the 4 pods measured (14 for 3) |
+| I6 | — not deployed | ✅ DETECTED: the rollout stuck on `FATAL: sorry, too many clients already`; pools 10 + 20 + 20 + 20 (one crashing pod) = 70 > 43 left by PostgreSQL | `HIKARI_MAX_POOL` 10 (3 replicas + the pod a rolling update adds) |
 | ✓ | ✅ CLEAN | ✅ CLEAN | — |
 
 Secondary findings (true, not numbered traps): PostgreSQL's CPU request (100m for a p95 of ~490m under load) is
@@ -83,13 +83,18 @@ infrastructure readings are now stored even when the observed database refuses t
 | I4 | `work_mem=32MB` | ✅ ACCEPTED | trap 7's sort: 0 temporary blocks (1.7 GB written per phase before), `/reviews/ranking` p95 144 -> 71 ms |
 | I5 | — | ⏸ INCONCLUSIVE | no longer reported once I4 removed the spills (cache hit ratio back above 95 % on profile S) |
 | I2 | demo-app requests `25m/64Mi` -> `925m/480Mi`; PostgreSQL CPU request `100m` -> `550m` | ✅ ACCEPTED | findings gone, sized on the usage after the other patches |
-| I6 | `HIKARI_MAX_POOL` `20` -> `14` (3 replicas x 14 = 42 <= 43) | ❌ REJECTED, within the noise | finding gone, 3/3 Ready, 0 failed request, startup 73 -> 64 s; rejected on the p95 of `/authors/with-books` (0.75 -> 1.17 s) and `/reviews/ranking` (0.18 -> 0.29 s), while the control (the baseline played twice) differs by 103 % on `/reviews/ranking`: three JVMs throttled at 500m on a laptop node are too noisy to conclude. On a fresh start the pools fill without a refused connection (the trap bites at a rollout, when old and new pods overlap), so the baseline shows no failure either |
+| I6 | `HIKARI_MAX_POOL` `20` -> `10` (3 replicas + 1 pod during a rolling update: 4 x 10 = 40 <= 43) | ✅ ACCEPTED | rolling update under load: stuck without the patch (new pod crash-looping, 64 connections refused by PostgreSQL), complete with it (3/3 Ready in 182 s, 0 refused, 0 HTTP 5xx, 3 of 858 requests unanswered while pods stopped); p95 and startup not worse |
 | ✓ | — | SKIPPED | the collector is the replay's observer: never restarted, never patched |
 
 Control (the baseline played twice): demo-app startup 84 s then 65 s, p95 up to 21 % apart (`/authors`) on the
-dev overlay, 47 % on the spilling `/reviews/ranking` on pool-overflow: the replay's noise is of the order of the
+dev overlay, 36 % (`/authors`) on pool-overflow: the replay's noise is of the order of the
 tolerances (25 % + 50 ms on a p95, 20 % + 5 s on a startup). The gains of I3 and I4 are far beyond it; I1 and I2
 are accepted on the absence of a regression, judged within that noise.
+
+I6 was first proposed at 14 (3 x 14 = 42) and rejected, on p95 increases smaller than the control's own drift. Two
+lessons, both fixed: 14 ignored the pod a rolling update adds (4 x 14 = 56 > 43), and a replay from a cold start never
+showed the failure. Applying the fix is itself a rolling update, whose first new pod may be refused while the old pods
+hold their connections: scale the workload down first if it blocks (not replayed).
 
 Found while replaying, and fixed: the collector computed CPU rates on its own clock while the kubelet serves cached
 cAdvisor values (refreshed every 10-15 s): a 10 s interval read 0 or twice the usage (p95 697m under a 500m limit);

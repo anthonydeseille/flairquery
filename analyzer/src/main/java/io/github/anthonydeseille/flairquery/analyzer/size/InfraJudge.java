@@ -24,7 +24,11 @@ import java.util.stream.Collectors;
  *       it is given, its startup throttling ratio is reported, not judged);</li>
  *   <li>every restarted workload rolled out: all replicas Ready, none restarted, none OOMKilled;</li>
  *   <li>no request failed (a refused connection fails a request);</li>
- *   <li>no request path got a worse p95 latency ({@link #LATENCY_NOISE} + {@link #LATENCY_NOISE_SECONDS});</li>
+ *   <li>for POOL_EXCEEDS_CONNECTIONS, a rolling update under load completes without a refused connection or an HTTP
+ *       5xx (on a cold start the pools fill without harm: the trap bites when old and new pods overlap);</li>
+ *   <li>no request path got a worse p95 latency ({@link #LATENCY_NOISE} + {@link #LATENCY_NOISE_SECONDS}). An increase
+ *       beyond it but within what the same path drifted between the two plays of the baseline ({@link #noise}) proves
+ *       nothing either way: reported, not held against the patch;</li>
  *   <li>no startup got slower ({@link #STARTUP_NOISE} + {@link #STARTUP_NOISE_SECONDS});</li>
  *   <li>no new sizing finding on a restarted workload (the observers, never restarted, run differently in a replay).</li>
  * </ol>
@@ -44,6 +48,12 @@ public final class InfraJudge {
     private InfraJudge() { }
 
     public static Verdict judge(List<SizingFinding> targets, InfraMeasurement before, InfraMeasurement after) {
+        return judge(targets, before, after, Map.of());
+    }
+
+    /** @param noise relative p95 drift per request path of the baseline played twice ({@link #noise}), may be empty */
+    public static Verdict judge(List<SizingFinding> targets, InfraMeasurement before, InfraMeasurement after,
+                                Map<String, Double> noise) {
         ObjectNode report = JSON.createObjectNode();
         report.put("phase", after.phase());
         ArrayNode fs = report.putArray("findings");
@@ -75,13 +85,14 @@ public final class InfraJudge {
         for (SizingFinding f : targets) {
             if (f.rule().equals(Sizer.Rule.CPU_THROTTLED.name())) throttling(f, before, after, checks, reasons);
             if (f.rule().equals(Sizer.Rule.WORK_MEM_SPILLS.name())) spills(f, after, checks, reasons);
+            if (f.rule().equals(Sizer.Rule.POOL_EXCEEDS_CONNECTIONS.name())) rolling(before, after, checks, reasons);
         }
         rollouts(before, after, checks, reasons, report);
         int errors = after.errors();
         check(checks, "no failed request", errors == 0, errors + " of " + after.requests() + " request(s) failed"
                 + " (" + before.errors() + " without the patch)");
         if (errors > 0) reasons.add(errors + " request(s) failed");
-        latency(before, after, checks, reasons, report);
+        latency(before, after, noise, checks, reasons, report);
         startup(before, after, checks, reasons, report);
 
         Set<String> added = new TreeSet<>(afterIds);
@@ -167,6 +178,16 @@ public final class InfraJudge {
         }
     }
 
+    private static void rolling(InfraMeasurement before, InfraMeasurement after, ArrayNode checks, List<String> reasons) {
+        InfraMeasurement.RollingUpdate a = after.rolling();
+        if (a == null) return;
+        InfraMeasurement.RollingUpdate b = before.rolling();
+        String detail = a.detail() + (b == null ? "" : " (without the patch: " + b.detail()
+                + (b.clean() ? "; the failure was not reproduced" : "") + ")");
+        check(checks, "rolling update under load", a.clean(), detail);
+        if (!a.clean()) reasons.add("rolling update under load failed: " + detail);
+    }
+
     // ---------------------------------------------------------------- general
 
     private static void rollouts(InfraMeasurement before, InfraMeasurement after, ArrayNode checks, List<String> reasons,
@@ -194,10 +215,11 @@ public final class InfraJudge {
         crashed.forEach(x -> reasons.add("container restarted: " + x));
     }
 
-    private static void latency(InfraMeasurement before, InfraMeasurement after, ArrayNode checks, List<String> reasons,
-                                ObjectNode report) {
+    private static void latency(InfraMeasurement before, InfraMeasurement after, Map<String, Double> noise,
+                                ArrayNode checks, List<String> reasons, ObjectNode report) {
         ArrayNode table = report.putArray("latency");
         List<String> worse = new ArrayList<>();
+        List<String> unproven = new ArrayList<>();
         Set<String> paths = new TreeSet<>(before.latencies().keySet());
         paths.addAll(after.latencies().keySet());
         for (String p : paths) {
@@ -210,11 +232,19 @@ public final class InfraJudge {
             if (Double.isNaN(a)) {
                 worse.add(p + ": no successful request with the patch");
             } else if (a > b * (1 + LATENCY_NOISE) + LATENCY_NOISE_SECONDS) {
-                worse.add(String.format(Locale.ROOT, "%s: p95 %.3f s instead of %.3f s", p, a, b));
+                String what = String.format(Locale.ROOT, "%s: p95 %.3f s instead of %.3f s", p, a, b);
+                double drift = noise.getOrDefault(p, 0.0);
+                if (a <= b * (1 + drift)) {
+                    unproven.add(what + " (the baseline alone drifts by " + Math.round(drift * 100) + " %)");
+                } else {
+                    worse.add(what);
+                }
             }
         }
-        check(checks, "p95 latency not worse", worse.isEmpty(), worse.isEmpty() ? paths.size() + " request path(s) compared"
-                : String.join("; ", worse));
+        if (!unproven.isEmpty()) report.set("latencyWithinNoise", JSON.valueToTree(unproven));
+        check(checks, "p95 latency not worse", worse.isEmpty(), (worse.isEmpty() ? paths.size() + " request path(s) compared"
+                : String.join("; ", worse))
+                + (unproven.isEmpty() ? "" : "; inconclusive, within the replay's noise: " + String.join("; ", unproven)));
         worse.forEach(w -> reasons.add("slower: " + w));
     }
 
@@ -246,8 +276,23 @@ public final class InfraJudge {
     // ---------------------------------------------------------------- control
 
     /**
-     * The replay's own noise: the baseline played twice (first and last phase), same configuration. Informational:
-     * a verdict whose margins are within this drift is fragile.
+     * Relative p95 drift per request path between the two plays of the baseline, in either direction (0.7: one is 70 %
+     * above the other).
+     */
+    public static Map<String, Double> noise(InfraMeasurement first, InfraMeasurement again) {
+        Map<String, Double> m = new java.util.TreeMap<>();
+        for (String p : first.latencies().keySet()) {
+            double b = InfraMeasurement.percentile(first.latencies().get(p), 0.95);
+            double a = InfraMeasurement.percentile(again.latencies().get(p), 0.95);
+            if (Double.isNaN(a) || Double.isNaN(b) || a <= 0 || b <= 0) continue;
+            m.put(p, Math.max(a, b) / Math.min(a, b) - 1);
+        }
+        return m;
+    }
+
+    /**
+     * The replay's own noise: the baseline played twice (the first two phases), same configuration. A startup or
+     * throttling verdict whose margins are within this drift is fragile; the p95 are judged with {@link #noise}.
      */
     public static ObjectNode drift(InfraMeasurement first, InfraMeasurement again) {
         ObjectNode d = JSON.createObjectNode();

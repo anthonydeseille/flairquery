@@ -113,9 +113,9 @@ class InfraProveTest {
         assertThat(p.name()).isEqualTo("demo-app");
         assertThat(p.yaml()).contains("""
                             - name: "HIKARI_MAX_POOL"
-                              value: "14"
+                              value: "10"
                 """);
-        assertThat(p.summary()).isEqualTo("demo-app: HIKARI_MAX_POOL 20 -> 14 (connections per replica)");
+        assertThat(p.summary()).isEqualTo("demo-app: HIKARI_MAX_POOL 20 -> 10 (connections per replica)");
     }
 
     @Test
@@ -208,6 +208,8 @@ class InfraProveTest {
                 """);
         assertThat(l.requests()).isEqualTo(6);
         assertThat(l.errors()).isEqualTo(1);
+        assertThat(l.serverErrors()).isEqualTo(1);
+        assertThat(InfraMeasurement.Load.parse("timing\t1\t/a\t000\t0.001\n").serverErrors()).isZero();   // no answer
         assertThat(l.latencies()).containsEntry("/a", List.of(0.120, 0.100)).containsEntry("/b", List.of(0.200));
         assertThat(InfraMeasurement.percentile(List.of(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0), 0.95)).isEqualTo(10.0);
         assertThat(InfraMeasurement.percentile(List.of(), 0.95)).isNaN();
@@ -380,7 +382,7 @@ class InfraProveTest {
         InfraMeasurement before = measure("baseline", SizerTest.infra(3, 20), SizerTest.tempQueries(), latencies(0.08, 2.0), 3,
                 ready("Deployment/demo-app"));
         SizingFinding i6 = SizerTest.only(before.findings(), Sizer.Rule.POOL_EXCEEDS_CONNECTIONS, "postgres:");
-        ObjectNode afterInfra = SizerTest.infra(3, 14);
+        ObjectNode afterInfra = SizerTest.infra(3, 10);
         ((ObjectNode) afterInfra.path("containers").get(1).path("memory")).put("workingSetMaxBytes", 400 * MI);   // the collector
         InfraMeasurement after = measure(i6.id(), afterInfra, SizerTest.tempQueries(), latencies(0.08, 2.0), 0, ready());
         Verdict v = InfraJudge.judge(List.of(i6), before, after);
@@ -389,6 +391,53 @@ class InfraProveTest {
         // the collector is not restarted by the replay: a finding on it is reported, not held against the patch
         assertThat(v.report().path("notRestarted").toString()).contains("requests-below-usage-deployment-fq-collector-collector");
         assertThat(InfraJudge.workload("postgres:Deployment/postgres")).isEqualTo("Deployment/postgres");
+    }
+
+    static InfraMeasurement rolled(InfraMeasurement m, boolean complete, long refused, int serverErrors, int unanswered) {
+        return new InfraMeasurement(m.phase(), m.window(), m.infra(), m.tempQueries(), m.findings(), m.latencies(),
+                m.requests(), m.errors(), m.rollouts(), new InfraMeasurement.RollingUpdate(Map.of("Deployment/demo-app",
+                new InfraMeasurement.Rollout(complete, complete ? "3/3 Ready" : "3/3 Ready, demo-app-x restarted 2 times (Error)")),
+                refused, 900, serverErrors, unanswered, 240));
+    }
+
+    @Test
+    void poolFixMustSurviveARollingUpdateUnderLoad() {
+        InfraMeasurement before = rolled(measure("baseline", SizerTest.infra(3, 20), SizerTest.tempQueries(),
+                latencies(0.08, 2.0), 0, ready()), false, 120, 0, 0);
+        SizingFinding i6 = SizerTest.only(before.findings(), Sizer.Rule.POOL_EXCEEDS_CONNECTIONS, "postgres:");
+        assertThat(InfraProver.pooled(before.findings(), java.util.Set.of())).containsExactly("demo-app");
+        assertThat(InfraProver.pooled(before.findings(), java.util.Set.of("other"))).isEmpty();
+        InfraMeasurement after = measure(i6.id(), SizerTest.infra(3, 10), SizerTest.tempQueries(), latencies(0.08, 2.0), 0, ready());
+
+        // a request dropped by a pod being stopped is reported, not judged
+        Verdict ok = InfraJudge.judge(List.of(i6), before, rolled(after, true, 0, 0, 1));
+        assertThat(ok.reasons()).isEmpty();
+        assertThat(ok.report().path("checks").toString()).contains("rolling update under load")
+                .contains("rollout stuck, 120 connection(s) refused by PostgreSQL");
+
+        for (InfraMeasurement bad : List.of(rolled(after, false, 0, 0, 0), rolled(after, true, 3, 0, 0), rolled(after, true, 0, 2, 0))) {
+            assertThat(InfraJudge.judge(List.of(i6), before, bad).reasons())
+                    .singleElement().satisfies(r -> assertThat(r).startsWith("rolling update under load failed"));
+        }
+    }
+
+    /** Figures of the first pool-overflow replay: +66 % on a path the baseline alone moves by 103 %. */
+    @Test
+    void latencyWithinTheControlsOwnDriftIsNotHeldAgainstThePatchBeyondItIs() {
+        InfraMeasurement before = measure("baseline", SizerTest.infra(3, 20), SizerTest.tempQueries(), latencies(0.494, 0.176), 0, ready());
+        InfraMeasurement control = measure("baseline-control", SizerTest.infra(3, 20), SizerTest.tempQueries(), latencies(0.5, 0.358), 0, ready());
+        Map<String, Double> noise = InfraJudge.noise(before, control);
+        assertThat(noise).isEqualTo(InfraJudge.noise(control, before));   // whichever of the two was slow
+        SizingFinding i6 = SizerTest.only(before.findings(), Sizer.Rule.POOL_EXCEEDS_CONNECTIONS, "postgres:");
+
+        Verdict v = InfraJudge.judge(List.of(i6), before,
+                measure(i6.id(), SizerTest.infra(3, 10), SizerTest.tempQueries(), latencies(0.5, 0.292), 0, ready()), noise);
+        assertThat(v.reasons()).isEmpty();
+        assertThat(v.report().path("latencyWithinNoise").toString()).contains("/reviews/ranking", "drifts by 103 %");
+
+        // beyond the drift of that path, or on a path that does not drift: still a rejection
+        assertThat(InfraJudge.judge(List.of(i6), before, measure(i6.id(), SizerTest.infra(3, 10), SizerTest.tempQueries(),
+                latencies(0.9, 0.5), 0, ready()), noise).reasons()).hasSize(2).allMatch(r -> r.startsWith("slower: "));
     }
 
     @Test

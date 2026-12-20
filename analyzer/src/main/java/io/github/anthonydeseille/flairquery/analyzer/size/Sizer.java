@@ -45,6 +45,8 @@ public final class Sizer {
     static final double NATIVE_MARGIN = 1.25;
     /** The heap must hold at least this many times the live set (room for the GC to work). */
     static final double HEAP_OVER_LIVE_SET = 2.0;
+    /** Kubernetes' default maxSurge: the pods a rolling update adds (rounded up) before it stops the old ones. */
+    static final double DEFAULT_MAX_SURGE = 0.25;
     static final double CPU_REQUEST_RATIO = 0.5;       // flagged below p95 x this
     static final double MEMORY_REQUEST_RATIO = 0.8;    // flagged below working-set max x this
     static final double MEMORY_REQUEST_MARGIN = 1.15;
@@ -461,6 +463,8 @@ public final class Sizer {
         int peakWaiting = 0;
         List<Map<String, Object>> pools = new ArrayList<>();
         int replicasTotal = 0;
+        int rolloutPods = 0;
+        long rolloutTotal = 0;
         boolean mixed = false;
         int unread = 0;
         for (Map.Entry<String, List<JsonNode>> e : jvmsByWorkload.entrySet()) {
@@ -494,7 +498,12 @@ public final class Sizer {
                 sizes.add(size);
                 workloadTotal += size;
             }
-            mixed |= sizes.size() > 1;
+            // several pool sizes: a rollout is in progress, its extra pod is already counted
+            boolean rolling = sizes.size() > 1;
+            int surge = rolling || !e.getKey().startsWith("Deployment/") ? 0 : (int) Math.ceil(DEFAULT_MAX_SURGE * current.size());
+            mixed |= rolling;
+            rolloutPods += current.size() + surge;
+            rolloutTotal += workloadTotal + (long) surge * poolMax;
             replicasTotal += current.size();
             total += workloadTotal;
             Map<String, Object> p = new LinkedHashMap<>();
@@ -503,14 +512,17 @@ public final class Sizer {
             p.put("replicas", current.size());
             p.put("poolSizes", sizes);
             p.put("connections", workloadTotal);
+            p.put("surgePods", surge);
             pools.add(p);
         }
-        if (pools.isEmpty() || total <= available) return java.util.Optional.empty();
+        if (pools.isEmpty() || rolloutTotal <= available) return java.util.Optional.empty();
 
         Map<String, Object> ev = new LinkedHashMap<>();
         ev.put("window", window);
         ev.put("pools", pools);
         ev.put("poolConnectionsTotal", total);
+        ev.put("podsDuringRollout", rolloutPods);
+        ev.put("poolConnectionsDuringRollout", rolloutTotal);
         ev.put("maxConnections", maxConnections);
         ev.put("reserved", reserved);
         ev.put("otherClientsPeak", others);
@@ -520,22 +532,26 @@ public final class Sizer {
         ev.put("threadsWaitingForAConnectionPeak", peakWaiting);
         ev.put("podsNotRead", unread);
         Map<String, Object> rec = new LinkedHashMap<>();
-        long perReplica = Math.max(1, available / Math.max(1, replicasTotal));
+        long perReplica = Math.max(1, available / Math.max(1, rolloutPods));
         rec.put("maximumPoolSize", perReplica);
         rec.put("env", "HIKARI_MAX_POOL=" + perReplica);
-        List<String> notes = new ArrayList<>(List.of("sized for the replicas measured; with an autoscaler use its "
-                + "maximum replicas, or put a connection pooler (PgBouncer) in front"));
+        List<String> notes = new ArrayList<>(List.of("sized for the replicas measured plus the pods a rolling "
+                + "update adds (Kubernetes' default maxSurge, 25 % rounded up; none with Recreate or maxSurge 0); with an "
+                + "autoscaler use its maximum replicas, or put a connection pooler (PgBouncer) in front",
+                "applying it is itself a rolling update: the old pods still hold their connections, the first new pod may "
+                        + "be refused; scale the workload down first if the rollout blocks"));
         if (pools.size() > 1) notes.add("several pooled workloads: the connections are shared evenly per replica");
         if (mixed) notes.add("pods with different pool sizes: a rollout was in progress (old and new pods together, as "
                 + "during every rolling update): the sizing covers it");
         if (unread > 0) notes.add(unread + " pod(s) not read (starting or crashing) counted with the largest pool");
         return java.util.Optional.of(new SizingFinding(id(Rule.POOL_EXCEEDS_CONNECTIONS, target),
-                Rule.POOL_EXCEEDS_CONNECTIONS.name(), "HIGH", target,
-                "Connection pools can open " + total + " connections, PostgreSQL leaves " + available + " to them (max_connections "
-                        + maxConnections + "): connections refused under load or at a rollout",
+                Rule.POOL_EXCEEDS_CONNECTIONS.name(), total > available ? "HIGH" : "MEDIUM", target,
+                "Connection pools can open " + total + " connections (" + rolloutTotal
+                        + " during a rolling update), PostgreSQL leaves " + available + " to them (max_connections "
+                        + maxConnections + "): connections refused " + (total > available ? "under load or at a rollout" : "at a rollout"),
                 ev, Map.of("maximumPoolSize", pools.get(0).get("maximumPoolSize"), "replicas", replicasTotal), rec,
                 "pool per replica = (max_connections - reserved - other clients' peak - " + ADMIN_CONNECTIONS
-                        + " for administration) / replicas", notes));
+                        + " for administration) / (replicas + the pods a rolling update adds)", notes));
     }
 
     static String id(Rule rule, String target) {

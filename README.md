@@ -840,7 +840,7 @@ data (fewer than 4 steady CPU samples) stays silent. The recommendations are hyp
 | `CPU_THROTTLED` | steady throttling >= 10 % of the CFS periods (100+) with a p95 usage >= 50 % of the limit (a mostly idle container whose bursts exhaust single 100 ms periods is not a CPU shortage), or the most throttled pod startup >= 50 % for a startup of 30 s+ | limit doubled (at least 1.5 x p95, 250m steps): a throttled container's real demand is unknown, the replay decides |
 | `WORK_MEM_SPILLS` | temporary files written in the window | `work_mem` = biggest spill per execution x 2 (power of two), within (PostgreSQL limit - shared_buffers - 64 MiB) / (peak connections x 2); `ALTER ROLE ... SET work_mem`, no restart |
 | `SHARED_BUFFERS_SMALL` | shared_buffers < 15 % of the PostgreSQL limit and cache hit ratio < 95 % | shared_buffers 25 %, effective_cache_size 75 % of the limit (restart: human review only) |
-| `POOL_EXCEEDS_CONNECTIONS` | sum of the pools of the pods of the latest reading (each pod's own pool; a pod not read, starting or crashing, counted with the largest) > max_connections - reserved - other clients' peak - 3 | pool per replica = what is left / replicas |
+| `POOL_EXCEEDS_CONNECTIONS` | sum of the pools of the pods of the latest reading (each pod's own pool; a pod not read, starting or crashing, counted with the largest), plus the pods a rolling update adds (default `maxSurge`: 25 % rounded up), > max_connections - reserved - other clients' peak - 3 | pool per replica = what is left / (replicas + the extra pods) |
 
 ```bash
 make size WINDOW=30m          # from the cluster's collector (port-forward) -> target/size
@@ -860,21 +860,27 @@ includes waiting for it) and plays the same load, timed per request (one warm-up
 default: the CPU rules need 4 steady samples and the kubelet refreshes its counters every 10-15 s):
 
 1. **baseline**: the overlay as is; its measurements are sized again, and these findings are the ones proven;
-2. **one phase per finding**, in a fixed order (CPU throttling first: a starved CPU distorts every other measurement;
+2. **control**: the baseline again; its drift from the first one (startups, steady throttling, p95 per path) is the
+   replay's own noise, reported and used to judge the latencies;
+3. **one phase per finding**, in a fixed order (CPU throttling first: a starved CPU distorts every other measurement;
    then pools, heap, `work_mem`, `shared_buffers`; the requests last, as they follow the usage after the other
    changes): the overlay, plus every patch accepted so far, plus the finding's Kustomize strategic-merge patch
    (`-XX:MaxRAMPercentage` in the variable that sets it, `resources`, PostgreSQL `-c name=value` arguments, the
    pool-size variable). The patch is computed on, and judged against, the latest accepted measurement: an accepted
    patch makes its phase the new reference, so the patches are proven together, as they would be merged (a smaller
    heap only holds with enough CPU for the GC). A finding no longer reported on the reference is inconclusive.
-3. **control**: the baseline again, last; its drift from the first baseline (startups, steady throttling, p95 per
-   path) is reported as the replay's own noise: a verdict whose margins are within it is fragile.
+
+For a pool finding, the baseline and the candidate end, once measured, with a **rolling update under load**: on a cold
+start the pools fill without harm, the trap bites when old and new pods overlap, as at every deployment.
 
 A patch is accepted only when its finding is gone, every restarted workload rolled out (all replicas Ready, no
 restart, no OOMKill), no request failed (a refused connection fails one), no request path's p95 got worse by more
-than 25 % + 50 ms, no startup got slower by more than 20 % + 5 s, no new sizing finding appeared on a restarted workload
+than 25 % + 50 ms (an increase beyond it but within what the same path drifted between the two plays of the baseline is
+reported as inconclusive, not held against the patch), no startup got slower by more than 20 % + 5 s, no new sizing finding appeared on a restarted workload
 (a CPU rule silent on the reference for lack of samples is not counted as new; the collector and its store run
-differently in a replay, every 10 s, and are not compared), and, rule by rule,
+differently in a replay, every 10 s, and are not compared), and, rule by rule, the rolling update completes with no connection refused by
+PostgreSQL (SQLSTATE 53300 in its log) and no HTTP 5xx (`POOL_EXCEEDS_CONNECTIONS`; a request left unanswered by a pod
+being stopped is reported, not judged),
 the container is throttled less (`CPU_THROTTLED`: the steady ratio down by more than 5 points or a clearly faster
 startup, and the steady ratio not up by more than 5; a JVM startup takes whatever CPU it is given, so its throttling
 ratio stays near 100 % whatever the limit and is reported, not judged; when it stays throttled, the next recommendation, computed on the improved measurement, is then tried on top, up to

@@ -146,12 +146,26 @@ class SizerTest {
     void poolOverflowOverlay() {
         List<SizingFinding> fs = new Sizer("30m", null).size(infra(3, 20), tempQueries());
         SizingFinding i6 = only(fs, Sizer.Rule.POOL_EXCEEDS_CONNECTIONS, "postgres:");
-        // 50 - 3 reserved - 1 collector - 3 admin = 43 for 3 replicas -> 14 each
+        // 50 - 3 reserved - 1 collector - 3 admin = 43 for 3 replicas + 1 pod during a rolling update -> 10 each
         assertThat(i6.evidence()).containsEntry("poolConnectionsTotal", 60L).containsEntry("availableForPools", 43L);
-        assertThat(i6.recommended()).containsEntry("maximumPoolSize", 14L).containsEntry("env", "HIKARI_MAX_POOL=14");
+        assertThat(i6.recommended()).containsEntry("maximumPoolSize", 10L).containsEntry("env", "HIKARI_MAX_POOL=10");
         assertThat(i6.severity()).isEqualTo("HIGH");
         assertThat(InfraScorecard.of(fs, infra(3, 20))).filteredOn(r -> r.trap().equals("I6"))
                 .singleElement().extracting(InfraScorecard.Row::status).isEqualTo(InfraScorecard.Status.DETECTED);
+    }
+
+    @Test
+    void poolsThatFitAtRestButNotDuringARollingUpdateAreReported() {
+        // 3 x 14 = 42 <= 43, but a rolling update starts a 4th pod: 56
+        SizingFinding f = only(new Sizer("30m", null).size(infra(3, 14), tempQueries()), Sizer.Rule.POOL_EXCEEDS_CONNECTIONS, "postgres:");
+        assertThat(f.severity()).isEqualTo("MEDIUM");
+        assertThat(f.evidence()).containsEntry("poolConnectionsTotal", 42L).containsEntry("podsDuringRollout", 4)
+                .containsEntry("poolConnectionsDuringRollout", 56L);
+        assertThat(f.recommended()).containsEntry("maximumPoolSize", 10L);
+        assertThat(f.title()).contains("refused at a rollout");
+        // 4 x 10 = 40 <= 43
+        assertThat(new Sizer("30m", null).size(infra(3, 10), tempQueries()))
+                .noneMatch(x -> x.rule().equals(Sizer.Rule.POOL_EXCEEDS_CONNECTIONS.name()));
     }
 
     /** Measured on kind (profile S, 40 load rounds): no startup in the window. */
@@ -198,6 +212,8 @@ class SizerTest {
         // demo-app-2 crashing: never read
         SizingFinding i6 = only(new Sizer("10m", null).size(i, tempQueries()), Sizer.Rule.POOL_EXCEEDS_CONNECTIONS, "postgres:");
         assertThat(i6.evidence()).containsEntry("poolConnectionsTotal", 70L).containsEntry("podsNotRead", 1);   // 20 + 20 + 10 + 20
+        assertThat(i6.evidence()).containsEntry("podsDuringRollout", 4);   // the extra pod is already there
+        assertThat(i6.recommended()).containsEntry("maximumPoolSize", 10L);
         assertThat(i6.notes()).anySatisfy(n -> assertThat(n).contains("rollout was in progress"));
     }
 
