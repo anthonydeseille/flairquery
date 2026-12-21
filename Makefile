@@ -100,9 +100,14 @@ infra-scorecard: ## Infrastructure trap scorecard of the merge requests in targe
 	java -jar analyzer/target/flairquery-analyzer.jar infra-scorecard --mrs target/mr-infra --proofs target/infra-proofs
 
 .PHONY: lint
-lint: ## Static EAGER analysis of a source tree (SOURCE=demo-app [FAIL_ON=never-read]): to-one associations left EAGER, never read / read / undetermined -> target/lint
+lint: ## Static EAGER analysis of a source tree (SOURCE=demo-app [FAIL_ON=never-read]): to-one associations left EAGER, never read / read / undetermined; BASE=<git ref> reports only what the working tree changes since that ref -> target/lint
+ifdef BASE
+	@RUNNER_TEMP=$(CURDIR)/target FQ_FORMAT=text FQ_JAR=analyzer/target/flairquery-analyzer.jar FQ_SOURCE=$(or $(SOURCE),demo-app) \
+	  FQ_BASE=$$(git rev-parse $(BASE)) FQ_FAIL_ON=$(or $(FAIL_ON),none) .github/actions/lint/lint.sh
+else
 	java -jar analyzer/target/flairquery-analyzer.jar lint --source $(or $(SOURCE),demo-app) --out target/lint \
 	  --fail-on $(or $(FAIL_ON),none)
+endif
 
 size-local: ## Sizing findings from the local collector (PostgreSQL and JVM only, no Kubernetes) -> target/size
 	java -jar analyzer/target/flairquery-analyzer.jar size --collector http://localhost:$(or $(COLLECTOR_PORT),9465) \

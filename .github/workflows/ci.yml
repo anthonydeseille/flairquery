@@ -36,3 +36,14 @@ jobs:
             */target/surefire-reports/
             */target/failsafe-reports/
           retention-days: 7
+
+  lint:
+    name: lint (EAGER associations of the demo app, changes only)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/lint
+        with:
+          source: demo-app

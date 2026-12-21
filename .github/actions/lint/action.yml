@@ -1,0 +1,32 @@
+name: FlairQuery lint
+description: >
+  Static EAGER analysis of a pull request: warns, on the pull request's files, about what the change does to the
+  JPA to-one associations left EAGER (a new one never read, one no longer read). Warnings only by default.
+inputs:
+  source:
+    description: Application directory, relative to the repository root
+    default: "."
+  fail-on:
+    description: "none (warnings only) or never-read (fail the job on a warning)"
+    default: none
+  base:
+    description: Base commit to compare with (default: the pull request's base)
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: "21"
+    - name: Build the FlairQuery analyzer
+      shell: bash
+      run: cd "$GITHUB_ACTION_PATH/../../.." && ./mvnw -B -q -pl analyzer -am package -DskipTests
+    - name: Lint the change
+      shell: bash
+      env:
+        FQ_SOURCE: ${{ inputs.source }}
+        FQ_FAIL_ON: ${{ inputs.fail-on }}
+        FQ_BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
+        FQ_JAR: ${{ github.action_path }}/../../../analyzer/target/flairquery-analyzer.jar
+      run: '"$GITHUB_ACTION_PATH/lint.sh"'

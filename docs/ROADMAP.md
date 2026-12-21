@@ -128,6 +128,10 @@ Finds EAGER associations in the source, before any deployment; the runtime profi
 the prover decides. Planned as a command of `analyzer` (no new module); phase 7 keeps its number.
 Status: first version done (`analyzer lint`, `make lint`): to-one associations left EAGER and calls to their
 getter in the whole application; on the demo, trap 2 (`Book.publisher`) is reported never read, nothing else.
+Pull request mode done: base and head linted, only the transitions reported (new EAGER never read, no longer
+read: warnings), as GitHub annotations through the composite action `.github/actions/lint`. Next: per endpoint
+(`make lint ENDPOINT="GET /books"`), call graph from the controller method with JavaParser + its symbol solver,
+optionally joined with the profile of the local agent.
 - Static, the main detection: to-one associations left EAGER (default or explicit) and where they are read
   (services, mappers), with three answers: never read, read, undetermined (entity serialized directly by
   Jackson, reflection mappers such as ModelMapper / `BeanUtils`)

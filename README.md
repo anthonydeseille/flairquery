@@ -771,8 +771,46 @@ applies to the whole application, so every endpoint reading the association is r
 by name, without its receiver's type: a call to a getter of the same name on another class counts as a read (a
 missed EAGER, never a wrong `LAZY`), and the other classes declaring it are listed. On the demo app the only
 association reported is trap 2, `Book.publisher`, never read (`EagerLintTest`); `Book.author` and `Review.book`
-are already `LAZY`. Next ([ROADMAP](docs/ROADMAP.md)): per endpoint with a call graph, and warnings on the
-changed lines of a pull request.
+are already `LAZY`.
+
+### On a pull request
+
+`lint --base DIR` lints the change's base too and reports only what the change does, never the existing debt:
+
+| Change | Level | Annotated on |
+|---|---|---|
+| `NEW`: new association left EAGER | warning when never read, notice otherwise | its declaration |
+| `NO_LONGER_READ`: read (or undetermined) before, never read after | warning | its declaration, even untouched: the change removed the last call |
+| `NOW_READ`: never read (or undetermined) before, read after | notice (EAGER loads it on every query of the entity; a `JOIN FETCH` where it is read may be better) | the new call |
+| `NOW_UNDETERMINED`: e.g. the entity now returned by a controller | notice | the new controller method or mapper |
+| `NO_LONGER_EAGER`: made `LAZY` or removed | notice | — |
+
+The composite action [`.github/actions/lint`](.github/actions/lint/action.yml) builds the analyzer, checks out
+the pull request's base in a worktree and prints the changes as GitHub annotations on the pull request's files,
+plus a job summary. Warnings only, unless `fail-on: never-read`:
+
+```yaml
+on: pull_request
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: anthonydeseille/flairquery/.github/actions/lint@main
+        with:
+          source: .            # application directory in the repository
+          fail-on: none        # or never-read
+```
+
+FlairQuery's own CI runs it on `demo-app` for every pull request. Locally, against a git ref (working tree
+included):
+
+```bash
+make lint BASE=main          # e.g. a new @ManyToOne never read:
+WARNING NEW               Review.reviewer: new @ManyToOne left EAGER (JPA default), never read -> fetch = FetchType.LAZY  (demo-app/src/main/java/.../Review.java:27)
+```
+
+Next ([ROADMAP](docs/ROADMAP.md)): per endpoint, with a call graph (JavaParser).
 
 ## Collector (phase 2)
 
