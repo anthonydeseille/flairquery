@@ -20,11 +20,14 @@ import java.util.Map;
  * in a worktree), only what the change does is reported ({@link LintDiff}): {@code lint-diff.json} and
  * {@code lint-diff.md}; {@code --fail-on never-read} then exits 1 on a warning only. {@code --format github} prints
  * GitHub Actions annotations ({@code ::warning file=...}) with file paths relative to the working directory.</p>
+ *
+ * <p>With {@code --endpoint "GET /books"} (or {@code all}), the question is asked per endpoint, see
+ * {@link EndpointLintCommand}.</p>
  */
 public final class LintCommand {
 
     public static final String USAGE = "usage: lint --source DIR [--base DIR] [--out DIR (default target/lint)] [--fail-on never-read]"
-            + " [--format text|github]";
+            + " [--format text|github] [--endpoint \"GET /books\"|all [--agent URL] [--classpath JARS|FILE]]";
 
     private LintCommand() { }
 
@@ -44,6 +47,13 @@ public final class LintCommand {
             return 2;
         }
         Path source = Path.of(opt.get("source"));
+        if (opt.containsKey("endpoint")) {
+            if (opt.containsKey("base")) {
+                System.err.println("--endpoint and --base cannot be combined");
+                return 2;
+            }
+            return EndpointLintCommand.run(source, opt, failOn);
+        }
         if (opt.containsKey("base")) return diff(source, Path.of(opt.get("base")), opt, failOn, format);
         EagerLint lint = new EagerLint(source);
         List<EagerLint.Finding> findings = lint.run();
@@ -173,7 +183,7 @@ public final class LintCommand {
         return root;
     }
 
-    private static void site(ObjectNode o, EagerLint.Site s) {
+    static void site(ObjectNode o, EagerLint.Site s) {
         o.put("file", s.file()).put("line", s.line()).put("detail", s.detail());
     }
 }

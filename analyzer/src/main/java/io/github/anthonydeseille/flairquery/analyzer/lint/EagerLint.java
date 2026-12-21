@@ -154,6 +154,11 @@ public final class EagerLint {
 
     public Set<String> entities() { return entities.keySet(); }
 
+    List<Source> sources() { return sources; }
+
+    /** The association members an entity (or mapped superclass, embeddable) declares. */
+    List<Member> associations(String entity) { return associations.getOrDefault(entity, List.of()); }
+
     /** One finding per to-one association left EAGER, ordered by verdict (never read first), entity, field. */
     public List<Finding> run() {
         List<Finding> out = new ArrayList<>();
@@ -277,7 +282,7 @@ public final class EagerLint {
     }
 
     /** Lombok {@code @Data} / {@code @ToString} / {@code @EqualsAndHashCode} on the entity including the field. */
-    private List<Site> lombok(Member m) {
+    List<Site> lombok(Member m) {
         Source s = m.source();
         Matcher header = Pattern.compile("\\b(?:class|record)\\s+" + Pattern.quote(s.className()) + "\\b").matcher(s.code());
         if (!header.find()) return List.of();
@@ -304,7 +309,7 @@ public final class EagerLint {
     }
 
     /** Shortest path of entity names from {@code from} to {@code to} over the associations, or null. */
-    private List<String> path(String from, String to, boolean json) {
+    List<String> path(String from, String to, boolean json) {
         Map<String, String> parent = new LinkedHashMap<>();
         Deque<String> queue = new ArrayDeque<>();
         parent.put(from, null);
@@ -329,7 +334,7 @@ public final class EagerLint {
         return null;
     }
 
-    private static boolean jsonIgnoredByClass(Member m) {
+    static boolean jsonIgnoredByClass(Member m) {
         Matcher p = Pattern.compile("@(?:[\\w.]*\\.)?JsonIgnoreProperties\\s*\\(([^)]*)\\)").matcher(m.source().code());
         while (p.find()) if (p.group(1).contains("\"" + m.name() + "\"")) return true;
         return false;

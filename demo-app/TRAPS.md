@@ -171,6 +171,11 @@ controller, no reflection mapper) -> candidate fix `fetch = FetchType.LAZY`, the
 `USELESS_EAGER` leads to at runtime. `Book.author` and `Review.book` are `LAZY` and not reported; `Author.books`
 is a collection (out of this rule). Checked by `EagerLintTest#demoApp`.
 
+Per endpoint (`make lint ENDPOINT=all`), it is loaded and never read on `GET /books`, `/books/titles`, `/authors`
+and `/authors/with-books`: the four endpoints on which the agent reports `USELESS_EAGER`. The witness
+`GET /publishers/{id}` and the two `/reviews` endpoints load no entity (DTO projections). Checked by
+`EndpointLintTest#demoApp`.
+
 ## Deterministic responses (phase 4)
 
 The phase 4 prover only accepts a fix when every JSON response stays strictly identical. `Author.books` is

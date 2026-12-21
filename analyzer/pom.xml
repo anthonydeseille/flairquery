@@ -57,6 +57,11 @@
       <groupId>com.anthropic</groupId>
       <artifactId>anthropic-java</artifactId>
     </dependency>
+    <!-- lint per endpoint: call graph of the application's sources -->
+    <dependency>
+      <groupId>com.github.javaparser</groupId>
+      <artifactId>javaparser-symbol-solver-core</artifactId>
+    </dependency>
     <dependency>
       <groupId>org.slf4j</groupId>
       <artifactId>slf4j-simple</artifactId>

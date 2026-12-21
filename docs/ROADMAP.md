@@ -129,9 +129,10 @@ the prover decides. Planned as a command of `analyzer` (no new module); phase 7 
 Status: first version done (`analyzer lint`, `make lint`): to-one associations left EAGER and calls to their
 getter in the whole application; on the demo, trap 2 (`Book.publisher`) is reported never read, nothing else.
 Pull request mode done: base and head linted, only the transitions reported (new EAGER never read, no longer
-read: warnings), as GitHub annotations through the composite action `.github/actions/lint`. Next: per endpoint
-(`make lint ENDPOINT="GET /books"`), call graph from the controller method with JavaParser + its symbol solver,
-optionally joined with the profile of the local agent.
+read: warnings), as GitHub annotations through the composite action `.github/actions/lint`. Per endpoint done
+(`make lint ENDPOINT="GET /books"`): call graph from the controller method with JavaParser + its symbol solver,
+joined with the agent's profile when given (`AGENT=`), which picks the candidate fix. On the demo the endpoints
+found are those of the agent's `USELESS_EAGER` findings. Next: name the endpoints in the pull request warnings.
 - Static, the main detection: to-one associations left EAGER (default or explicit) and where they are read
   (services, mappers), with three answers: never read, read, undetermined (entity serialized directly by
   Jackson, reflection mappers such as ModelMapper / `BeanUtils`)

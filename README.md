@@ -810,7 +810,37 @@ make lint BASE=main          # e.g. a new @ManyToOne never read:
 WARNING NEW               Review.reviewer: new @ManyToOne left EAGER (JPA default), never read -> fetch = FetchType.LAZY  (demo-app/src/main/java/.../Review.java:27)
 ```
 
-Next ([ROADMAP](docs/ROADMAP.md)): per endpoint, with a call graph (JavaParser).
+### On an endpoint
+
+`LAZY` applies to the whole application, so the fix depends on which endpoints read the association. `--endpoint`
+follows the calls from the Spring controller method through services, mappers and constructors down to the
+repositories, and answers for that endpoint: the entities it loads (a DTO projection loads none), its EAGER
+associations, read or not, and how the other endpoints use them. Nothing to run, about one second on the demo.
+
+```bash
+make lint ENDPOINT="GET /books"                              # or a concrete path, or all
+make lint ENDPOINT="GET /books" AGENT=http://localhost:9464  # + the reads measured by the running application's agent
+```
+
+```
+GET /books  src/main/java/.../web/BookController.java:27
+    loads Book  (BookRepository.findPage) at src/main/java/.../service/BookService.java:23
+    loads Publisher  (Book.publisher, EAGER) at src/main/java/.../service/BookService.java:23
+  NEVER_READ   Book.publisher, EAGER
+    measured: read on 0 % of the Book loaded, 44.0 Publisher per request
+    elsewhere, never read: GET /authors, GET /authors/with-books, GET /books/titles
+    -> fetch = FetchType.LAZY
+```
+
+With the agent, the measured read ratio picks the candidate fix of a read association: under 20 %, `LAZY` alone;
+from 80 %, `LAZY` + `JOIN FETCH` / `@EntityGraph` (or keep EAGER when it is loaded by id and no endpoint leaves it
+unread); in between, `@BatchSize` compared with `JOIN FETCH`. The prover still decides. Output:
+`target/lint/lint-endpoint.json`.
+
+The class a method is called on comes from JavaParser's symbol solver, then from the declared type of the variable;
+when neither knows, the call is matched by name on the whole application and marked `(matched by name)`: this can
+hide a useless EAGER, not invent one. `CP=` (jars, or the file written by `mvn dependency:build-classpath`) gives
+the solver the dependencies and reduces those matches; the demo gives the same result without it.
 
 ## Collector (phase 2)
 
@@ -1332,7 +1362,9 @@ every minute so that it never grows with the application's lifetime.
     A driver naming its result sets otherwise would not have its rows counted (everything else works).
 16. **`lint` is text-based**: getters are matched by name (no type resolution), a field read inside its entity
     is seen only when navigated (`publisher.getName()`, `getPublisher()`), not when passed as a value; Kotlin
-    sources and XML mappings (`orm.xml`) are not read.
+    sources and XML mappings (`orm.xml`) are not read. Per endpoint, only Spring MVC controllers are entry points,
+    and events, aspects, interceptors, listeners and reflective calls are not followed: an association read only
+    there looks never read, which the prover's replay has to catch.
 
 ## License
 
