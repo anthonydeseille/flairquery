@@ -163,6 +163,14 @@ The phase 3 rules also report real problems that are not numbered traps. They ar
 Entities loaded only because of a useless EAGER (the `Publisher` rows) are not reported a second time as
 over-fetching.
 
+## Static EAGER analysis (`lint`)
+
+`make lint` reads the demo's sources without running them: 4 entities, one to-one association left EAGER,
+`Book.publisher` (trap 2, JPA default), **never read** (no call to `getPublisher()`, no entity returned by a
+controller, no reflection mapper) -> candidate fix `fetch = FetchType.LAZY`, the same one the agent's
+`USELESS_EAGER` leads to at runtime. `Book.author` and `Review.book` are `LAZY` and not reported; `Author.books`
+is a collection (out of this rule). Checked by `EagerLintTest#demoApp`.
+
 ## Deterministic responses (phase 4)
 
 The phase 4 prover only accepts a fix when every JSON response stays strictly identical. `Author.books` is

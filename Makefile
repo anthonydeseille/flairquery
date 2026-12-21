@@ -99,6 +99,11 @@ mr-infra: ## Merge request of the sizing proven on OVERLAY (phase 6, dry run: no
 infra-scorecard: ## Infrastructure trap scorecard of the merge requests in target/mr-infra (phase 6) -> target/mr-infra/scorecard.md
 	java -jar analyzer/target/flairquery-analyzer.jar infra-scorecard --mrs target/mr-infra --proofs target/infra-proofs
 
+.PHONY: lint
+lint: ## Static EAGER analysis of a source tree (SOURCE=demo-app [FAIL_ON=never-read]): to-one associations left EAGER, never read / read / undetermined -> target/lint
+	java -jar analyzer/target/flairquery-analyzer.jar lint --source $(or $(SOURCE),demo-app) --out target/lint \
+	  --fail-on $(or $(FAIL_ON),none)
+
 size-local: ## Sizing findings from the local collector (PostgreSQL and JVM only, no Kubernetes) -> target/size
 	java -jar analyzer/target/flairquery-analyzer.jar size --collector http://localhost:$(or $(COLLECTOR_PORT),9465) \
 	  --out target/size --window $(or $(WINDOW),30m)

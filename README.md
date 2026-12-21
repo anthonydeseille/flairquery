@@ -38,7 +38,8 @@ operator: see [docs/ROADMAP.md](docs/ROADMAP.md).
 - [Corpus](#corpus)
 - [Tests and CI](#tests-and-ci)
 - [Measured overhead](#measured-overhead)
-- [Analyzer (phase 4)](#analyzer-phase-4) / [Merge requests (phase 5)](#merge-requests-phase-5)
+- [Analyzer (phase 4)](#analyzer-phase-4) / [Merge requests (phase 5)](#merge-requests-phase-5) /
+  [Static EAGER analysis (`lint`)](#static-eager-analysis-lint)
 - [Collector (phase 2)](#collector-phase-2)
 - [Kubernetes (kind) and K9s plugin](#kubernetes-kind-and-k9s-plugin)
 - [Fail-safe guarantees](#fail-safe-guarantees)
@@ -87,7 +88,7 @@ operator: see [docs/ROADMAP.md](docs/ROADMAP.md).
 flairquery/
 ├── core/           flairquery-core: shared fq: tag format/parser and SQL normalizer (no dependency)
 ├── collector/      flairquery-collector: phase 2 PostgreSQL collector
-├── analyzer/       flairquery-analyzer: phase 4 fixes (templates + LLM) proven before being proposed, phase 5 merge requests (regression tests, GitHub), phase 6 sizing (size, prove-infra, mr-infra), trap scorecards
+├── analyzer/       flairquery-analyzer: phase 4 fixes (templates + LLM) proven before being proposed, phase 5 merge requests (regression tests, GitHub), phase 6 sizing (size, prove-infra, mr-infra), static EAGER analysis (lint), trap scorecards
 ├── agent/          flairquery-agent: Java 21 agent (relocated ByteBuddy, dependency-free shaded jar)
 ├── demo-app/       flairquery-demo-app: target Spring Boot app, traps documented in TRAPS.md
 ├── it/             flairquery-it: integration tests (Testcontainers + real agent)
@@ -740,6 +741,39 @@ trap scorecard (phase 5): 4/6 traps proposed as merge requests (3 merge requests
 Traps 3 and 5 are not lost: their fixes were proven on the current code but change the same lines as trap 1's,
 so they are generated and proven again once that merge request is merged, never rebased blindly.
 
+## Static EAGER analysis (`lint`)
+
+`lint` reads an application's source tree, without compiling or running it, and lists the to-one associations
+left EAGER (`@ManyToOne` / `@OneToOne` without `fetch`, the JPA default, or with `fetch = FetchType.EAGER`).
+For each one it answers whether the application reads it:
+
+| Verdict | Meaning | Candidate fix |
+|---|---|---|
+| `NEVER_READ` | no call to its getter anywhere in the main sources, no reflection reaching it | `fetch = FetchType.LAZY` |
+| `READ` | its getter is called (`b.getPublisher()`, `Book::getPublisher`), or the entity navigates the field itself | `LAZY` + `JOIN FETCH` / `@EntityGraph` / `@BatchSize` where it is read, or keep EAGER: chosen from the runtime profile |
+| `UNDETERMINED` | no call, but it can be read by reflection: the entity (or one reaching it through its associations, `@JsonIgnore` respected) returned by a `@RestController` and serialized by Jackson; a reflection mapper (ModelMapper, `BeanUtils.copyProperties`, MapStruct, `ObjectMapper.convertValue`) in a file naming such an entity; a Lombok `@Data` / `@ToString` / `@EqualsAndHashCode` including the field | the runtime profile tells |
+
+```bash
+make lint                                  # demo-app -> target/lint/lint.json
+make lint SOURCE=../my-app FAIL_ON=never-read   # exits 1 when an association is never read (CI)
+```
+
+```
+NEVER_READ   Book.publisher               @ManyToOne EAGER by JPA default  src/main/java/io/github/anthonydeseille/flairquery/demo/domain/Book.java:41
+    -> fetch = FetchType.LAZY
+4 entities, 1 association(s) left EAGER: 1 never read, 0 read, 0 undetermined -> target/lint/lint.json
+```
+
+The static analysis is the main EAGER detector: usage is visible in the code, before any deployment. The agent's
+`USELESS_EAGER` stays: it gives how often and at what cost an association is read per endpoint, which picks the
+fix of a `READ` association and settles the `UNDETERMINED` ones; the prover decides between candidates (`LAZY`
+applies to the whole application, so every endpoint reading the association is replayed). A getter is matched
+by name, without its receiver's type: a call to a getter of the same name on another class counts as a read (a
+missed EAGER, never a wrong `LAZY`), and the other classes declaring it are listed. On the demo app the only
+association reported is trap 2, `Book.publisher`, never read (`EagerLintTest`); `Book.author` and `Review.book`
+are already `LAZY`. Next ([ROADMAP](docs/ROADMAP.md)): per endpoint with a call graph, and warnings on the
+changed lines of a pull request.
+
 ## Collector (phase 2)
 
 `flairquery-collector` periodically reads the observed PostgreSQL with the read-only `fq_reader` role
@@ -1258,6 +1292,9 @@ every minute so that it never grows with the application's lifetime.
 15. **Rows read are counted on result set classes whose name contains `ResultSet`** (`PgResultSet`,
     `HikariProxyResultSet`, `JdbcResultSet`, `ResultSetImpl`...): a name pre-filter that keeps startup cheap.
     A driver naming its result sets otherwise would not have its rows counted (everything else works).
+16. **`lint` is text-based**: getters are matched by name (no type resolution), a field read inside its entity
+    is seen only when navigated (`publisher.getName()`, `getPublisher()`), not when passed as a value; Kotlin
+    sources and XML mappings (`orm.xml`) are not read.
 
 ## License
 

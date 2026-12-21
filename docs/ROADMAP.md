@@ -126,6 +126,8 @@ Keeps the service running while the fix is written, merged and deployed.
 ## After phase 6 — Static fetch analysis (`lint`)
 Finds EAGER associations in the source, before any deployment; the runtime profile then chooses the fix and
 the prover decides. Planned as a command of `analyzer` (no new module); phase 7 keeps its number.
+Status: first version done (`analyzer lint`, `make lint`): to-one associations left EAGER and calls to their
+getter in the whole application; on the demo, trap 2 (`Book.publisher`) is reported never read, nothing else.
 - Static, the main detection: to-one associations left EAGER (default or explicit) and where they are read
   (services, mappers), with three answers: never read, read, undetermined (entity serialized directly by
   Jackson, reflection mappers such as ModelMapper / `BeanUtils`)

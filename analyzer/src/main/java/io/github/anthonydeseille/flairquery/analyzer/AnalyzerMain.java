@@ -9,6 +9,7 @@ import io.github.anthonydeseille.flairquery.analyzer.code.SourceLocator;
 import io.github.anthonydeseille.flairquery.analyzer.fix.FixCommand;
 import io.github.anthonydeseille.flairquery.analyzer.forge.PublishCommand;
 import io.github.anthonydeseille.flairquery.analyzer.input.JsonSource;
+import io.github.anthonydeseille.flairquery.analyzer.lint.LintCommand;
 import io.github.anthonydeseille.flairquery.analyzer.mr.MrCommand;
 import io.github.anthonydeseille.flairquery.analyzer.prove.ProveCommand;
 import io.github.anthonydeseille.flairquery.analyzer.size.InfraMrCommand;
@@ -35,6 +36,7 @@ import java.util.Map;
  *   prove-infra --overlay DIR --out DIR [options, see {@link InfraProveCommand}]
  *   mr-infra --proofs DIR --overlay DIR [options, see {@link InfraMrCommand}]
  *   infra-scorecard [--mrs target/mr-infra] [--proofs target/infra-proofs] (see {@link InfraMrScorecard})
+ *   lint    --source DIR [--out DIR] [--fail-on never-read] (static EAGER analysis, see {@link LintCommand})
  * </pre>
  * {@code bundle} writes one evidence bundle per finding ({@code <id>.json}) and an {@code index.json};
  * {@code prove} proves patches for one finding (accepted / rejected, one report per patch);
@@ -74,6 +76,9 @@ public final class AnalyzerMain {
         if (args.length > 0 && args[0].equals("infra-scorecard")) {
             return InfraMrScorecard.run(options(args));
         }
+        if (args.length > 0 && args[0].equals("lint")) {
+            return LintCommand.run(options(args));
+        }
         if (args.length > 0 && args[0].equals("publish")) {
             return PublishCommand.run(options(args));
         }
@@ -87,6 +92,7 @@ public final class AnalyzerMain {
             System.err.println("       " + InfraProveCommand.USAGE.substring("usage: ".length()));
             System.err.println("       " + InfraMrCommand.USAGE.substring("usage: ".length()));
             System.err.println("       " + InfraMrScorecard.USAGE.substring("usage: ".length()));
+            System.err.println("       " + LintCommand.USAGE.substring("usage: ".length()));
             return 2;
         }
         Map<String, String> opt = options(args);

@@ -21,9 +21,9 @@ import java.util.regex.Pattern;
 public final class LazyAssociationFix implements FixGenerator {
 
     /** {@code @ManyToOne} or {@code @OneToOne}, with its arguments (one level of nested parentheses). */
-    static final Pattern TO_ONE = Pattern.compile(
+    public static final Pattern TO_ONE = Pattern.compile(
             "@(?:(?:jakarta|javax)\\.persistence\\.)?(ManyToOne|OneToOne)\\b(\\s*\\((?:[^()]|\\([^()]*\\))*\\))?");
-    static final Pattern FETCH = Pattern.compile("fetch\\s*=\\s*((?:[\\w.]*\\.)?FetchType\\.)?(EAGER|LAZY)\\b");
+    public static final Pattern FETCH = Pattern.compile("fetch\\s*=\\s*((?:[\\w.]*\\.)?FetchType\\.)?(EAGER|LAZY)\\b");
     static final Pattern PERSISTENCE_IMPORT = Pattern.compile(
             "(?m)^import\\s+(jakarta|javax)\\.persistence\\.([\\w*]+)\\s*;[ \\t]*\\n");
 
@@ -90,7 +90,7 @@ public final class LazyAssociationFix implements FixGenerator {
     }
 
     /** The source with every comment replaced by spaces (newlines kept): offsets stay valid. */
-    static String withoutComments(String s) {
+    public static String withoutComments(String s) {
         StringBuilder out = new StringBuilder(s);
         int i = 0;
         while (i < s.length()) {
