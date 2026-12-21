@@ -87,7 +87,7 @@ operator: see [docs/ROADMAP.md](docs/ROADMAP.md).
 flairquery/
 ├── core/           flairquery-core: shared fq: tag format/parser and SQL normalizer (no dependency)
 ├── collector/      flairquery-collector: phase 2 PostgreSQL collector
-├── analyzer/       flairquery-analyzer: phase 4 fixes (templates + LLM) proven before being proposed, phase 5 merge requests (regression tests, GitHub), trap scorecards
+├── analyzer/       flairquery-analyzer: phase 4 fixes (templates + LLM) proven before being proposed, phase 5 merge requests (regression tests, GitHub), phase 6 sizing (size, prove-infra, mr-infra), trap scorecards
 ├── agent/          flairquery-agent: Java 21 agent (relocated ByteBuddy, dependency-free shaded jar)
 ├── demo-app/       flairquery-demo-app: target Spring Boot app, traps documented in TRAPS.md
 ├── it/             flairquery-it: integration tests (Testcontainers + real agent)
@@ -926,6 +926,27 @@ make mr-publish GITHUB_REPO=owner/name MR_DIR=target/mr-infra/dev   # or sandbox
   restarted, rolling update of a pool change, higher requests, overlays built on this one);
 - published by `publish` like the code fixes (branch `flairquery/infra-<overlay>`); the sandbox now holds
   `deploy/k8s` and `deploy/postgres`, and its CI renders every overlay.
+
+**Infrastructure trap scorecard (phase 6).** `make mr-infra` ends with the scorecard of every overlay's merge
+request (`make infra-scorecard` alone; also in `target/mr-infra/scorecard.md`): a trap is PROPOSED when a patch of
+its finding, accepted by the replay, is part of a selected merge request (or when the finding is gone once the
+other patches of that merge request are applied), DEFERRED with its merge request, NOT_PROPOSED otherwise. A
+finding reported by only one of the replay's two baseline runs (the control) is intermittent, never a trap
+triggered. The findings that are not numbered traps follow, with their verdict:
+
+```
+I1       PROPOSED      flairquery/infra-dev: demo-app: JAVA_TOOL_OPTIONS -XX:MaxRAMPercentage=55 (dev)
+I2       PROPOSED      flairquery/infra-dev: demo-app/demo-app: requests cpu 25m -> 650m, memory 64Mi -> 512Mi (dev)
+I3       PROPOSED      flairquery/infra-dev: demo-app/demo-app: limits cpu 500m -> 1, then demo-app/demo-app: limits cpu 1 -> 2 (dev)
+I4       PROPOSED      flairquery/infra-dev: postgres: PostgreSQL work_mem=32MB (dev)
+I5       NOT_TRIGGERED not reported by the replays (on profile S the data fit in shared_buffers; visible on profile M); reported by one of the two baseline runs only on pool-overflow (intermittent)
+I6       PROPOSED      flairquery/infra-pool-overflow: demo-app: HIKARI_MAX_POOL 20 -> 10 (connections per replica) (pool-overflow)
+witness  CLEAN         never patched, never reported
+phase 6: 5/5 infrastructure traps proposed in 2 merge request(s), witness clean
+```
+
+The replays behind it are frozen in `analyzer/src/test/resources/size/replays`, and `InfraMrScorecardTest` (in
+`make test`) asserts this scorecard from them, with no cluster.
 
 Measuring a fix (here trap 4, the missing index on `review.reviewer_name`):
 

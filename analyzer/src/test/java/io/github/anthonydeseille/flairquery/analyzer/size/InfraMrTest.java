@@ -80,7 +80,8 @@ class InfraMrTest {
         ObjectNode e = InfraMrCommand.plan(proofs, repo, OVERLAY, out, List.of("lazy-book-publisher"), InfraMrTest::render);
         assertThat(e.path("decision").asText()).as(e.toString()).isEqualTo("SELECTED");
 
-        // read back by publish, unchanged
+        // read back by publish, unchanged; its paths start at the repository's root (git apply -p1), not at demo-app/
+        assertThat(PublishCommand.patchRoot(out)).contains(".");
         var requests = PublishCommand.requests(out);
         assertThat(requests).singleElement().satisfies(r -> {
             assertThat(r.branch()).isEqualTo("flairquery/infra-dev");

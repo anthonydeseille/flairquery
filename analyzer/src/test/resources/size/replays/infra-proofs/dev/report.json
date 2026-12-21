@@ -1,0 +1,1005 @@
+{
+ "overlay": "deploy/k8s/overlays/dev",
+ "namespace": "fq-prove",
+ "profile": "S",
+ "rounds": 60,
+ "minLoadSeconds": 120,
+ "images": {
+  "flairquery/demo-app:dev": "flairquery/demo-app:fixed"
+ },
+ "codeFixes": [
+  "lazy-book-publisher",
+  "index-review-reviewer-name",
+  "llm-trap1-authors-list-title-projection"
+ ],
+ "startedAt": "2026-12-20T21:41:20.704981Z",
+ "minutes": 30,
+ "baseline": {
+  "window": "221s",
+  "findings": [
+   "jvm-heap-too-large-deployment-demo-app-demo-app",
+   "requests-below-usage-deployment-demo-app-demo-app",
+   "cpu-throttled-deployment-demo-app-demo-app",
+   "requests-below-usage-deployment-postgres-postgres",
+   "cpu-throttled-deployment-postgres-postgres",
+   "work-mem-spills-postgres-deployment-postgres"
+  ],
+  "rollouts": {
+   "Deployment/demo-app": {
+    "complete": true,
+    "detail": "1/1 Ready"
+   },
+   "Deployment/postgres": {
+    "complete": true,
+    "detail": "1/1 Ready"
+   }
+  },
+  "requests": 2436,
+  "errors": 0
+ },
+ "proofs": [
+  {
+   "finding": "cpu-throttled-deployment-demo-app-demo-app",
+   "rule": "CPU_THROTTLED",
+   "target": "Deployment/demo-app/demo-app",
+   "title": "CPU throttled 40 % of the time under load, and throttled 100 % during a 59 s startup (limit 500m)",
+   "patch": "patches/cpu-throttled-deployment-demo-app-demo-app.yaml",
+   "change": "demo-app/demo-app: limits cpu 500m -> 1",
+   "on top of": [],
+   "status": "ACCEPTED",
+   "reasons": [],
+   "report": {
+    "phase": "cpu-throttled-deployment-demo-app-demo-app",
+    "findings": [
+     {
+      "id": "cpu-throttled-deployment-demo-app-demo-app",
+      "rule": "CPU_THROTTLED",
+      "target": "Deployment/demo-app/demo-app"
+     }
+    ],
+    "checks": [
+     {
+      "check": "finding gone",
+      "passed": true,
+      "detail": "still reported, judged on the throttling reduction: [cpu-throttled-deployment-demo-app-demo-app]"
+     },
+     {
+      "check": "less throttling",
+      "passed": true,
+      "detail": "Deployment/demo-app/demo-app: steady 39.8 % -> 8.8 %; startup 59 s -> 34 s (throttled 100.0 % -> 93.8 %)"
+     },
+     {
+      "check": "rolled out",
+      "passed": true,
+      "detail": "[Deployment/demo-app, Deployment/postgres] Ready"
+     },
+     {
+      "check": "no restart, no OOMKill",
+      "passed": true,
+      "detail": "none"
+     },
+     {
+      "check": "no failed request",
+      "passed": true,
+      "detail": "0 of 2709 request(s) failed (0 without the patch)"
+     },
+     {
+      "check": "p95 latency not worse",
+      "passed": true,
+      "detail": "7 request path(s) compared"
+     },
+     {
+      "check": "startup not slower",
+      "passed": true,
+      "detail": "none slower"
+     },
+     {
+      "check": "no new finding",
+      "passed": true,
+      "detail": "none"
+     }
+    ],
+    "stillReported": true,
+    "rollouts": {
+     "Deployment/demo-app": {
+      "before": "1/1 Ready",
+      "after": "1/1 Ready"
+     },
+     "Deployment/postgres": {
+      "before": "1/1 Ready",
+      "after": "1/1 Ready"
+     }
+    },
+    "latency": [
+     {
+      "path": "/authors/with-books?prefix=Al&size=5",
+      "p95Before": 0.077,
+      "p95After": 0.031
+     },
+     {
+      "path": "/authors?limit=20",
+      "p95Before": 0.105,
+      "p95After": 0.049
+     },
+     {
+      "path": "/books/titles?authorId=7",
+      "p95Before": 0.177,
+      "p95After": 0.076
+     },
+     {
+      "path": "/books?limit=50",
+      "p95Before": 0.041,
+      "p95After": 0.012
+     },
+     {
+      "path": "/publishers/1",
+      "p95Before": 0.007,
+      "p95After": 0.009
+     },
+     {
+      "path": "/reviews/ranking?page=400&size=50",
+      "p95Before": 0.125,
+      "p95After": 0.141
+     },
+     {
+      "path": "/reviews/search?reviewer=Alice%20Martin%2000000",
+      "p95Before": 0.038,
+      "p95After": 0.012
+     }
+    ],
+    "startup": [
+     {
+      "container": "Deployment/demo-app/demo-app",
+      "secondsAfter": 34.0,
+      "secondsBefore": 59.0
+     },
+     {
+      "container": "Deployment/postgres/postgres",
+      "secondsAfter": 1.0,
+      "secondsBefore": 1.0
+     }
+    ],
+    "status": "ACCEPTED",
+    "reasons": []
+   }
+  },
+  {
+   "finding": "cpu-throttled-deployment-demo-app-demo-app",
+   "rule": "CPU_THROTTLED",
+   "target": "Deployment/demo-app/demo-app",
+   "title": "CPU throttled 94 % during a 34 s startup (limit 1)",
+   "step": 2,
+   "patch": "patches/cpu-throttled-deployment-demo-app-demo-app.yaml",
+   "change": "demo-app/demo-app: limits cpu 1 -> 2",
+   "on top of": [],
+   "status": "ACCEPTED",
+   "reasons": [],
+   "report": {
+    "phase": "cpu-throttled-deployment-demo-app-demo-app-step2",
+    "findings": [
+     {
+      "id": "cpu-throttled-deployment-demo-app-demo-app",
+      "rule": "CPU_THROTTLED",
+      "target": "Deployment/demo-app/demo-app"
+     }
+    ],
+    "checks": [
+     {
+      "check": "finding gone",
+      "passed": true,
+      "detail": "no longer reported"
+     },
+     {
+      "check": "less throttling",
+      "passed": true,
+      "detail": "Deployment/demo-app/demo-app: steady 8.8 % -> 1.1 %; startup 34 s -> 14 s (throttled 93.8 % -> 58.8 %)"
+     },
+     {
+      "check": "rolled out",
+      "passed": true,
+      "detail": "[Deployment/demo-app, Deployment/postgres] Ready"
+     },
+     {
+      "check": "no restart, no OOMKill",
+      "passed": true,
+      "detail": "none"
+     },
+     {
+      "check": "no failed request",
+      "passed": true,
+      "detail": "0 of 3143 request(s) failed (0 without the patch)"
+     },
+     {
+      "check": "p95 latency not worse",
+      "passed": true,
+      "detail": "7 request path(s) compared"
+     },
+     {
+      "check": "startup not slower",
+      "passed": true,
+      "detail": "none slower"
+     },
+     {
+      "check": "no new finding",
+      "passed": true,
+      "detail": "none"
+     }
+    ],
+    "stillReported": false,
+    "rollouts": {
+     "Deployment/demo-app": {
+      "before": "1/1 Ready",
+      "after": "1/1 Ready"
+     },
+     "Deployment/postgres": {
+      "before": "1/1 Ready",
+      "after": "1/1 Ready"
+     }
+    },
+    "latency": [
+     {
+      "path": "/authors/with-books?prefix=Al&size=5",
+      "p95Before": 0.031,
+      "p95After": 0.02
+     },
+     {
+      "path": "/authors?limit=20",
+      "p95Before": 0.049,
+      "p95After": 0.04
+     },
+     {
+      "path": "/books/titles?authorId=7",
+      "p95Before": 0.076,
+      "p95After": 0.053
+     },
+     {
+      "path": "/books?limit=50",
+      "p95Before": 0.012,
+      "p95After": 0.007
+     },
+     {
+      "path": "/publishers/1",
+      "p95Before": 0.009,
+      "p95After": 0.006
+     },
+     {
+      "path": "/reviews/ranking?page=400&size=50",
+      "p95Before": 0.141,
+      "p95After": 0.117
+     },
+     {
+      "path": "/reviews/search?reviewer=Alice%20Martin%2000000",
+      "p95Before": 0.012,
+      "p95After": 0.007
+     }
+    ],
+    "startup": [
+     {
+      "container": "Deployment/demo-app/demo-app",
+      "secondsAfter": 14.0,
+      "secondsBefore": 34.0
+     }
+    ],
+    "status": "ACCEPTED",
+    "reasons": []
+   }
+  },
+  {
+   "finding": "cpu-throttled-deployment-postgres-postgres",
+   "rule": "CPU_THROTTLED",
+   "target": "Deployment/postgres/postgres",
+   "title": "CPU throttled 14 % of the time under load (limit 1)",
+   "patch": "patches/cpu-throttled-deployment-postgres-postgres.yaml",
+   "change": "postgres/postgres: limits cpu 1 -> 2",
+   "on top of": [
+    "cpu-throttled-deployment-demo-app-demo-app"
+   ],
+   "status": "ACCEPTED",
+   "reasons": [],
+   "report": {
+    "phase": "cpu-throttled-deployment-postgres-postgres",
+    "findings": [
+     {
+      "id": "cpu-throttled-deployment-postgres-postgres",
+      "rule": "CPU_THROTTLED",
+      "target": "Deployment/postgres/postgres"
+     }
+    ],
+    "checks": [
+     {
+      "check": "finding gone",
+      "passed": true,
+      "detail": "no longer reported"
+     },
+     {
+      "check": "less throttling",
+      "passed": true,
+      "detail": "Deployment/postgres/postgres: steady 13.8 % -> 0.0 %; startup ? -> ? (throttled 0.0 % -> 0.0 %)"
+     },
+     {
+      "check": "rolled out",
+      "passed": true,
+      "detail": "[Deployment/demo-app, Deployment/postgres] Ready"
+     },
+     {
+      "check": "no restart, no OOMKill",
+      "passed": true,
+      "detail": "none"
+     },
+     {
+      "check": "no failed request",
+      "passed": true,
+      "detail": "0 of 3458 request(s) failed (0 without the patch)"
+     },
+     {
+      "check": "p95 latency not worse",
+      "passed": true,
+      "detail": "7 request path(s) compared"
+     },
+     {
+      "check": "startup not slower",
+      "passed": true,
+      "detail": "none slower"
+     },
+     {
+      "check": "no new finding",
+      "passed": true,
+      "detail": "none"
+     }
+    ],
+    "stillReported": false,
+    "rollouts": {
+     "Deployment/demo-app": {
+      "before": "1/1 Ready",
+      "after": "1/1 Ready"
+     },
+     "Deployment/postgres": {
+      "before": "1/1 Ready",
+      "after": "1/1 Ready"
+     }
+    },
+    "latency": [
+     {
+      "path": "/authors/with-books?prefix=Al&size=5",
+      "p95Before": 0.02,
+      "p95After": 0.019
+     },
+     {
+      "path": "/authors?limit=20",
+      "p95Before": 0.04,
+      "p95After": 0.037
+     },
+     {
+      "path": "/books/titles?authorId=7",
+      "p95Before": 0.053,
+      "p95After": 0.054
+     },
+     {
+      "path": "/books?limit=50",
+      "p95Before": 0.007,
+      "p95After": 0.007
+     },
+     {
+      "path": "/publishers/1",
+      "p95Before": 0.006,
+      "p95After": 0.006
+     },
+     {
+      "path": "/reviews/ranking?page=400&size=50",
+      "p95Before": 0.117,
+      "p95After": 0.077
+     },
+     {
+      "path": "/reviews/search?reviewer=Alice%20Martin%2000000",
+      "p95Before": 0.007,
+      "p95After": 0.007
+     }
+    ],
+    "startup": [
+     {
+      "container": "Deployment/demo-app/demo-app",
+      "secondsAfter": 14.0,
+      "secondsBefore": 14.0
+     }
+    ],
+    "status": "ACCEPTED",
+    "reasons": []
+   }
+  },
+  {
+   "finding": "jvm-heap-too-large-deployment-demo-app-demo-app",
+   "rule": "JVM_HEAP_TOO_LARGE",
+   "target": "Deployment/demo-app/demo-app",
+   "title": "Heap max (596 MiB) + native memory (~252 MiB) exceed the 768 MiB memory limit: a full heap gets the container OOMKilled",
+   "patch": "patches/jvm-heap-too-large-deployment-demo-app-demo-app.yaml",
+   "change": "demo-app: JAVA_TOOL_OPTIONS -XX:MaxRAMPercentage=55",
+   "on top of": [
+    "cpu-throttled-deployment-demo-app-demo-app",
+    "cpu-throttled-deployment-postgres-postgres"
+   ],
+   "status": "ACCEPTED",
+   "reasons": [],
+   "report": {
+    "phase": "jvm-heap-too-large-deployment-demo-app-demo-app",
+    "findings": [
+     {
+      "id": "jvm-heap-too-large-deployment-demo-app-demo-app",
+      "rule": "JVM_HEAP_TOO_LARGE",
+      "target": "Deployment/demo-app/demo-app"
+     }
+    ],
+    "checks": [
+     {
+      "check": "finding gone",
+      "passed": true,
+      "detail": "no longer reported"
+     },
+     {
+      "check": "rolled out",
+      "passed": true,
+      "detail": "[Deployment/demo-app, Deployment/postgres] Ready"
+     },
+     {
+      "check": "no restart, no OOMKill",
+      "passed": true,
+      "detail": "none"
+     },
+     {
+      "check": "no failed request",
+      "passed": true,
+      "detail": "0 of 3493 request(s) failed (0 without the patch)"
+     },
+     {
+      "check": "p95 latency not worse",
+      "passed": true,
+      "detail": "7 request path(s) compared"
+     },
+     {
+      "check": "startup not slower",
+      "passed": true,
+      "detail": "none slower"
+     },
+     {
+      "check": "no new finding",
+      "passed": true,
+      "detail": "none"
+     }
+    ],
+    "stillReported": false,
+    "rollouts": {
+     "Deployment/demo-app": {
+      "before": "1/1 Ready",
+      "after": "1/1 Ready"
+     },
+     "Deployment/postgres": {
+      "before": "1/1 Ready",
+      "after": "1/1 Ready"
+     }
+    },
+    "latency": [
+     {
+      "path": "/authors/with-books?prefix=Al&size=5",
+      "p95Before": 0.019,
+      "p95After": 0.019
+     },
+     {
+      "path": "/authors?limit=20",
+      "p95Before": 0.037,
+      "p95After": 0.038
+     },
+     {
+      "path": "/books/titles?authorId=7",
+      "p95Before": 0.054,
+      "p95After": 0.052
+     },
+     {
+      "path": "/books?limit=50",
+      "p95Before": 0.007,
+      "p95After": 0.007
+     },
+     {
+      "path": "/publishers/1",
+      "p95Before": 0.006,
+      "p95After": 0.006
+     },
+     {
+      "path": "/reviews/ranking?page=400&size=50",
+      "p95Before": 0.077,
+      "p95After": 0.077
+     },
+     {
+      "path": "/reviews/search?reviewer=Alice%20Martin%2000000",
+      "p95Before": 0.007,
+      "p95After": 0.007
+     }
+    ],
+    "startup": [
+     {
+      "container": "Deployment/demo-app/demo-app",
+      "secondsAfter": 14.0,
+      "secondsBefore": 14.0
+     }
+    ],
+    "status": "ACCEPTED",
+    "reasons": []
+   }
+  },
+  {
+   "finding": "work-mem-spills-postgres-deployment-postgres",
+   "rule": "WORK_MEM_SPILLS",
+   "target": "postgres:Deployment/postgres",
+   "title": "Sorts spill to disk: 10027 MiB of temporary files with work_mem 64kB",
+   "patch": "patches/work-mem-spills-postgres-deployment-postgres.yaml",
+   "change": "postgres: PostgreSQL work_mem=32MB",
+   "on top of": [
+    "cpu-throttled-deployment-demo-app-demo-app",
+    "cpu-throttled-deployment-postgres-postgres",
+    "jvm-heap-too-large-deployment-demo-app-demo-app"
+   ],
+   "status": "ACCEPTED",
+   "reasons": [],
+   "report": {
+    "phase": "work-mem-spills-postgres-deployment-postgres",
+    "findings": [
+     {
+      "id": "work-mem-spills-postgres-deployment-postgres",
+      "rule": "WORK_MEM_SPILLS",
+      "target": "postgres:Deployment/postgres"
+     }
+    ],
+    "checks": [
+     {
+      "check": "finding gone",
+      "passed": true,
+      "detail": "no longer reported"
+     },
+     {
+      "check": "no spill (temp_blks_written 0)",
+      "passed": true,
+      "detail": "statements of GET /reviews/ranking: 0 temporary block(s) written (0 MiB)"
+     },
+     {
+      "check": "rolled out",
+      "passed": true,
+      "detail": "[Deployment/demo-app, Deployment/postgres] Ready"
+     },
+     {
+      "check": "no restart, no OOMKill",
+      "passed": true,
+      "detail": "none"
+     },
+     {
+      "check": "no failed request",
+      "passed": true,
+      "detail": "0 of 3983 request(s) failed (0 without the patch)"
+     },
+     {
+      "check": "p95 latency not worse",
+      "passed": true,
+      "detail": "7 request path(s) compared"
+     },
+     {
+      "check": "startup not slower",
+      "passed": true,
+      "detail": "none slower"
+     },
+     {
+      "check": "no new finding",
+      "passed": true,
+      "detail": "none"
+     }
+    ],
+    "stillReported": false,
+    "rollouts": {
+     "Deployment/demo-app": {
+      "before": "1/1 Ready",
+      "after": "1/1 Ready"
+     },
+     "Deployment/postgres": {
+      "before": "1/1 Ready",
+      "after": "1/1 Ready"
+     }
+    },
+    "latency": [
+     {
+      "path": "/authors/with-books?prefix=Al&size=5",
+      "p95Before": 0.019,
+      "p95After": 0.018
+     },
+     {
+      "path": "/authors?limit=20",
+      "p95Before": 0.038,
+      "p95After": 0.036
+     },
+     {
+      "path": "/books/titles?authorId=7",
+      "p95Before": 0.052,
+      "p95After": 0.045
+     },
+     {
+      "path": "/books?limit=50",
+      "p95Before": 0.007,
+      "p95After": 0.007
+     },
+     {
+      "path": "/publishers/1",
+      "p95Before": 0.006,
+      "p95After": 0.006
+     },
+     {
+      "path": "/reviews/ranking?page=400&size=50",
+      "p95Before": 0.077,
+      "p95After": 0.048
+     },
+     {
+      "path": "/reviews/search?reviewer=Alice%20Martin%2000000",
+      "p95Before": 0.007,
+      "p95After": 0.007
+     }
+    ],
+    "startup": [
+     {
+      "container": "Deployment/demo-app/demo-app",
+      "secondsAfter": 13.0,
+      "secondsBefore": 14.0
+     }
+    ],
+    "status": "ACCEPTED",
+    "reasons": []
+   }
+  },
+  {
+   "finding": "requests-below-usage-deployment-demo-app-demo-app",
+   "rule": "REQUESTS_BELOW_USAGE",
+   "target": "Deployment/demo-app/demo-app",
+   "title": "Requests far below the measured usage: CPU 25m for a p95 of 648m, memory 64Mi for a peak of 443 MiB",
+   "patch": "patches/requests-below-usage-deployment-demo-app-demo-app.yaml",
+   "change": "demo-app/demo-app: requests cpu 25m -> 650m, memory 64Mi -> 512Mi",
+   "on top of": [
+    "cpu-throttled-deployment-demo-app-demo-app",
+    "cpu-throttled-deployment-postgres-postgres",
+    "jvm-heap-too-large-deployment-demo-app-demo-app",
+    "work-mem-spills-postgres-deployment-postgres"
+   ],
+   "status": "ACCEPTED",
+   "reasons": [],
+   "report": {
+    "phase": "requests-below-usage-deployment-demo-app-demo-app",
+    "findings": [
+     {
+      "id": "requests-below-usage-deployment-demo-app-demo-app",
+      "rule": "REQUESTS_BELOW_USAGE",
+      "target": "Deployment/demo-app/demo-app"
+     }
+    ],
+    "checks": [
+     {
+      "check": "finding gone",
+      "passed": true,
+      "detail": "no longer reported"
+     },
+     {
+      "check": "rolled out",
+      "passed": true,
+      "detail": "[Deployment/demo-app, Deployment/postgres] Ready"
+     },
+     {
+      "check": "no restart, no OOMKill",
+      "passed": true,
+      "detail": "none"
+     },
+     {
+      "check": "no failed request",
+      "passed": true,
+      "detail": "0 of 4039 request(s) failed (0 without the patch)"
+     },
+     {
+      "check": "p95 latency not worse",
+      "passed": true,
+      "detail": "7 request path(s) compared"
+     },
+     {
+      "check": "startup not slower",
+      "passed": true,
+      "detail": "none slower"
+     },
+     {
+      "check": "no new finding",
+      "passed": true,
+      "detail": "none"
+     }
+    ],
+    "stillReported": false,
+    "rollouts": {
+     "Deployment/demo-app": {
+      "before": "1/1 Ready",
+      "after": "1/1 Ready"
+     },
+     "Deployment/postgres": {
+      "before": "1/1 Ready",
+      "after": "1/1 Ready"
+     }
+    },
+    "latency": [
+     {
+      "path": "/authors/with-books?prefix=Al&size=5",
+      "p95Before": 0.018,
+      "p95After": 0.017
+     },
+     {
+      "path": "/authors?limit=20",
+      "p95Before": 0.036,
+      "p95After": 0.037
+     },
+     {
+      "path": "/books/titles?authorId=7",
+      "p95Before": 0.045,
+      "p95After": 0.045
+     },
+     {
+      "path": "/books?limit=50",
+      "p95Before": 0.007,
+      "p95After": 0.007
+     },
+     {
+      "path": "/publishers/1",
+      "p95Before": 0.006,
+      "p95After": 0.006
+     },
+     {
+      "path": "/reviews/ranking?page=400&size=50",
+      "p95Before": 0.048,
+      "p95After": 0.047
+     },
+     {
+      "path": "/reviews/search?reviewer=Alice%20Martin%2000000",
+      "p95Before": 0.007,
+      "p95After": 0.007
+     }
+    ],
+    "startup": [
+     {
+      "container": "Deployment/demo-app/demo-app",
+      "secondsAfter": 15.0,
+      "secondsBefore": 13.0
+     },
+     {
+      "container": "Deployment/postgres/postgres",
+      "secondsAfter": 1.0
+     }
+    ],
+    "status": "ACCEPTED",
+    "reasons": []
+   }
+  },
+  {
+   "finding": "requests-below-usage-deployment-postgres-postgres",
+   "rule": "REQUESTS_BELOW_USAGE",
+   "target": "Deployment/postgres/postgres",
+   "title": "Requests far below the measured usage: CPU 100m for a p95 of 474m",
+   "patch": "patches/requests-below-usage-deployment-postgres-postgres.yaml",
+   "change": "postgres/postgres: requests cpu 100m -> 475m",
+   "on top of": [
+    "cpu-throttled-deployment-demo-app-demo-app",
+    "cpu-throttled-deployment-postgres-postgres",
+    "jvm-heap-too-large-deployment-demo-app-demo-app",
+    "work-mem-spills-postgres-deployment-postgres",
+    "requests-below-usage-deployment-demo-app-demo-app"
+   ],
+   "status": "REJECTED",
+   "reasons": [
+    "new finding: REQUESTS_BELOW_USAGE on Deployment/demo-app/demo-app: Requests far below the measured usage: CPU 650m for a p95 of 1553m"
+   ],
+   "report": {
+    "phase": "requests-below-usage-deployment-postgres-postgres",
+    "findings": [
+     {
+      "id": "requests-below-usage-deployment-postgres-postgres",
+      "rule": "REQUESTS_BELOW_USAGE",
+      "target": "Deployment/postgres/postgres"
+     }
+    ],
+    "checks": [
+     {
+      "check": "finding gone",
+      "passed": true,
+      "detail": "no longer reported"
+     },
+     {
+      "check": "rolled out",
+      "passed": true,
+      "detail": "[Deployment/demo-app, Deployment/postgres] Ready"
+     },
+     {
+      "check": "no restart, no OOMKill",
+      "passed": true,
+      "detail": "none"
+     },
+     {
+      "check": "no failed request",
+      "passed": true,
+      "detail": "0 of 4172 request(s) failed (0 without the patch)"
+     },
+     {
+      "check": "p95 latency not worse",
+      "passed": true,
+      "detail": "7 request path(s) compared"
+     },
+     {
+      "check": "startup not slower",
+      "passed": true,
+      "detail": "none slower"
+     },
+     {
+      "check": "no new finding",
+      "passed": false,
+      "detail": "REQUESTS_BELOW_USAGE on Deployment/demo-app/demo-app: Requests far below the measured usage: CPU 650m for a p95 of 1553m"
+     }
+    ],
+    "stillReported": false,
+    "rollouts": {
+     "Deployment/demo-app": {
+      "before": "1/1 Ready",
+      "after": "1/1 Ready"
+     },
+     "Deployment/postgres": {
+      "before": "1/1 Ready",
+      "after": "1/1 Ready"
+     }
+    },
+    "latency": [
+     {
+      "path": "/authors/with-books?prefix=Al&size=5",
+      "p95Before": 0.017,
+      "p95After": 0.017
+     },
+     {
+      "path": "/authors?limit=20",
+      "p95Before": 0.037,
+      "p95After": 0.036
+     },
+     {
+      "path": "/books/titles?authorId=7",
+      "p95Before": 0.045,
+      "p95After": 0.042
+     },
+     {
+      "path": "/books?limit=50",
+      "p95Before": 0.007,
+      "p95After": 0.007
+     },
+     {
+      "path": "/publishers/1",
+      "p95Before": 0.006,
+      "p95After": 0.006
+     },
+     {
+      "path": "/reviews/ranking?page=400&size=50",
+      "p95Before": 0.047,
+      "p95After": 0.046
+     },
+     {
+      "path": "/reviews/search?reviewer=Alice%20Martin%2000000",
+      "p95Before": 0.007,
+      "p95After": 0.007
+     }
+    ],
+    "startup": [
+     {
+      "container": "Deployment/demo-app/demo-app",
+      "secondsAfter": 14.0,
+      "secondsBefore": 15.0
+     },
+     {
+      "container": "Deployment/postgres/postgres",
+      "secondsAfter": 0.0,
+      "secondsBefore": 1.0
+     }
+    ],
+    "status": "REJECTED",
+    "reasons": [
+     "new finding: REQUESTS_BELOW_USAGE on Deployment/demo-app/demo-app: Requests far below the measured usage: CPU 650m for a p95 of 1553m"
+    ]
+   }
+  }
+ ],
+ "accepted": {
+  "patches": [
+   "cpu-throttled-deployment-demo-app-demo-app",
+   "cpu-throttled-deployment-postgres-postgres",
+   "jvm-heap-too-large-deployment-demo-app-demo-app",
+   "work-mem-spills-postgres-deployment-postgres",
+   "requests-below-usage-deployment-demo-app-demo-app"
+  ],
+  "measuredIn": "requests-below-usage-deployment-demo-app-demo-app",
+  "findingsLeft": [
+   "REQUESTS_BELOW_USAGE Deployment/postgres/postgres"
+  ],
+  "overlay": "overlays/accepted",
+  "rendered": "accepted-rendered.yaml",
+  "files": [
+   {
+    "summary": "demo-app/demo-app: limits cpu 1 -> 2",
+    "name": "demo-app",
+    "finding": "cpu-throttled-deployment-demo-app-demo-app",
+    "rule": "CPU_THROTTLED",
+    "kind": "Deployment",
+    "file": "overlays/accepted/cpu-throttled-deployment-demo-app-demo-app.yaml"
+   },
+   {
+    "summary": "postgres/postgres: limits cpu 1 -> 2",
+    "name": "postgres",
+    "finding": "cpu-throttled-deployment-postgres-postgres",
+    "rule": "CPU_THROTTLED",
+    "kind": "Deployment",
+    "file": "overlays/accepted/cpu-throttled-deployment-postgres-postgres.yaml"
+   },
+   {
+    "summary": "demo-app: JAVA_TOOL_OPTIONS -XX:MaxRAMPercentage=55",
+    "name": "demo-app",
+    "finding": "jvm-heap-too-large-deployment-demo-app-demo-app",
+    "rule": "JVM_HEAP_TOO_LARGE",
+    "kind": "Deployment",
+    "file": "overlays/accepted/jvm-heap-too-large-deployment-demo-app-demo-app.yaml"
+   },
+   {
+    "summary": "postgres: PostgreSQL work_mem=32MB",
+    "name": "postgres",
+    "finding": "work-mem-spills-postgres-deployment-postgres",
+    "rule": "WORK_MEM_SPILLS",
+    "kind": "Deployment",
+    "file": "overlays/accepted/work-mem-spills-postgres-deployment-postgres.yaml"
+   },
+   {
+    "summary": "demo-app/demo-app: requests cpu 25m -> 650m, memory 64Mi -> 512Mi",
+    "name": "demo-app",
+    "finding": "requests-below-usage-deployment-demo-app-demo-app",
+    "rule": "REQUESTS_BELOW_USAGE",
+    "kind": "Deployment",
+    "file": "overlays/accepted/requests-below-usage-deployment-demo-app-demo-app.yaml"
+   }
+  ]
+ },
+ "control": {
+  "startupSeconds": {
+   "Deployment/demo-app/demo-app": [
+    59.0,
+    74.0
+   ],
+   "Deployment/postgres/postgres": [
+    1.0,
+    0.0
+   ]
+  },
+  "steadyThrottledRatio": {
+   "Deployment/demo-app/demo-app": [
+    0.3978,
+    0.3835
+   ],
+   "Deployment/postgres/postgres": [
+    0.1659,
+    0.1423
+   ]
+  },
+  "p95MaxRelativeDifference": 0.464,
+  "p95MaxDifferencePath": "/reviews/ranking?page=400&size=50",
+  "p95RelativeDifference": {
+   "/authors/with-books?prefix=Al&size=5": 0.1950870436389187,
+   "/authors?limit=20": 0.42467795573563705,
+   "/books/titles?authorId=7": 0.35786684706015004,
+   "/books?limit=50": 0.12265560966202216,
+   "/publishers/1": 3.8741422105416854,
+   "/reviews/ranking?page=400&size=50": 0.4644352135491012,
+   "/reviews/search?reviewer=Alice%20Martin%2000000": 0.08653545766947834
+  },
+  "findings": [
+   "jvm-heap-too-large-deployment-demo-app-demo-app",
+   "requests-below-usage-deployment-demo-app-demo-app",
+   "cpu-throttled-deployment-demo-app-demo-app",
+   "requests-below-usage-deployment-postgres-postgres",
+   "cpu-throttled-deployment-postgres-postgres",
+   "work-mem-spills-postgres-deployment-postgres"
+  ],
+  "intermittent": []
+ }
+}

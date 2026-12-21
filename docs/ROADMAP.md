@@ -93,7 +93,9 @@ a rolling update under load gets stuck without the patch and completes with it. 
 per overlay holding the patches proven together, as a Kustomize component; written only if the overlay renders exactly
 the manifests proven, deferred until the code fixes are part of the measurement; replay on the demo built with its code
 fixes, `make image-fixed` + `FIXED=1`; sandbox with `deploy/`) done: `infra-dev` (5 patches) and `infra-pool-overflow`
-(I6). Next: step 5, the scorecard and release 0.6.0.
+(I6). Step 5 (trap scorecard "proposed as a merge request", `InfraMrScorecard`: 5/5 infrastructure traps in 2
+merge requests, I5 not triggered on profile S, witness clean; a finding of one baseline run only is intermittent;
+asserted from the frozen replays) done: release 0.6.0. Next: static fetch analysis (`lint`), then phase 7.
 - API pods: requests/limits from the real p95, CPU throttling, JVM heap/GC,
   `MaxRAMPercentage` consistent with the memory limit; VPA in recommendation mode as a source
 - Database: `work_mem` (from `temp_blks_written`), `shared_buffers`, `effective_cache_size`

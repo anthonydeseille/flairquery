@@ -454,6 +454,8 @@ class InfraProveTest {
         assertThat(d.path("p95MaxRelativeDifference").asDouble()).isEqualTo(0.25);
         assertThat(d.path("p95MaxDifferencePath").asText()).isEqualTo("/reviews/ranking?page=400&size=50");
         assertThat(d.path("steadyThrottledRatio").has("Deployment/fq-collector/collector")).isFalse();   // not restarted
+        assertThat(d.path("findings")).isEqualTo(JSON.valueToTree(b.findings().stream().map(SizingFinding::id).toList()));
+        assertThat(d.path("intermittent")).isEmpty();
     }
 
     @Test

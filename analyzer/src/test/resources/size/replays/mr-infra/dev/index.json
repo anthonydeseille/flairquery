@@ -1,0 +1,11 @@
+[
+ {
+  "fix": "infra-dev",
+  "branch": "flairquery/infra-dev",
+  "title": "FlairQuery: right-size demo-app and postgres in dev (CPU limit, JVM heap, work_mem, requests)",
+  "description": "target/mr-infra/dev/infra-dev/description.md",
+  "decision": "SELECTED",
+  "why": "5 patch(es) proven together, rendered manifests identical to the proven ones",
+  "related": []
+ }
+]

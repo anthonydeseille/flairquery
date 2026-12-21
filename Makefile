@@ -85,7 +85,7 @@ prove-infra: ## Replay each sizing recommendation of OVERLAY on kind in the thro
 	  $(if $(KEEP),--keep true,) \
 	  $(if $(FIXED),--image flairquery/demo-app:dev=flairquery/demo-app:fixed --code-fixes $$(paste -sd, target/docker/fixed/fixes.txt),)
 
-.PHONY: image-fixed mr-infra
+.PHONY: image-fixed mr-infra infra-scorecard
 image-fixed: ## Build the demo app with the code fixes of target/mr (flairquery/demo-app:fixed) and load it into the cluster, for prove-infra FIXED=1
 	scripts/image-fixed.sh target/mr
 	$(MAKE) --no-print-directory load-images IMAGES_TO_LOAD=flairquery/demo-app:fixed
@@ -94,6 +94,10 @@ mr-infra: ## Merge request of the sizing proven on OVERLAY (phase 6, dry run: no
 	java -jar analyzer/target/flairquery-analyzer.jar mr-infra --proofs target/infra-proofs/$(OVERLAY) \
 	  --overlay deploy/k8s/overlays/$(OVERLAY) --out target/mr-infra/$(OVERLAY) --kubectl $(KUBECTL_BIN) \
 	  $(if $(wildcard target/mr/index.json),--code-mrs target/mr,)
+	@$(MAKE) --no-print-directory infra-scorecard
+
+infra-scorecard: ## Infrastructure trap scorecard of the merge requests in target/mr-infra (phase 6) -> target/mr-infra/scorecard.md
+	java -jar analyzer/target/flairquery-analyzer.jar infra-scorecard --mrs target/mr-infra --proofs target/infra-proofs
 
 size-local: ## Sizing findings from the local collector (PostgreSQL and JVM only, no Kubernetes) -> target/size
 	java -jar analyzer/target/flairquery-analyzer.jar size --collector http://localhost:$(or $(COLLECTOR_PORT),9465) \

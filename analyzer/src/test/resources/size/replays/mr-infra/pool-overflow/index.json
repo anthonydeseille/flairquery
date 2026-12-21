@@ -1,0 +1,11 @@
+[
+ {
+  "fix": "infra-pool-overflow",
+  "branch": "flairquery/infra-pool-overflow",
+  "title": "FlairQuery: right-size demo-app in pool-overflow (connection pool)",
+  "description": "target/mr-infra/pool-overflow/infra-pool-overflow/description.md",
+  "decision": "SELECTED",
+  "why": "1 patch(es) proven together, rendered manifests identical to the proven ones",
+  "related": []
+ }
+]

@@ -1,0 +1,240 @@
+{
+ "overlay": "deploy/k8s/overlays/pool-overflow",
+ "namespace": "fq-prove",
+ "profile": "S",
+ "rounds": 60,
+ "minLoadSeconds": 120,
+ "images": {
+  "flairquery/demo-app:dev": "flairquery/demo-app:fixed"
+ },
+ "codeFixes": [
+  "lazy-book-publisher",
+  "index-review-reviewer-name",
+  "llm-trap1-authors-list-title-projection"
+ ],
+ "startedAt": "2026-12-20T22:11:52.325504Z",
+ "minutes": 17,
+ "baseline": {
+  "window": "237s",
+  "findings": [
+   "jvm-heap-too-large-deployment-demo-app-demo-app",
+   "requests-below-usage-deployment-demo-app-demo-app",
+   "cpu-throttled-deployment-demo-app-demo-app",
+   "requests-below-usage-deployment-postgres-postgres",
+   "cpu-throttled-deployment-postgres-postgres",
+   "work-mem-spills-postgres-deployment-postgres",
+   "shared-buffers-small-postgres-deployment-postgres",
+   "pool-exceeds-connections-postgres-deployment-postgres"
+  ],
+  "rollouts": {
+   "Deployment/demo-app": {
+    "complete": true,
+    "detail": "3/3 Ready"
+   },
+   "Deployment/postgres": {
+    "complete": true,
+    "detail": "1/1 Ready"
+   }
+  },
+  "requests": 1939,
+  "errors": 0
+ },
+ "proofs": [
+  {
+   "finding": "pool-exceeds-connections-postgres-deployment-postgres",
+   "rule": "POOL_EXCEEDS_CONNECTIONS",
+   "target": "postgres:Deployment/postgres",
+   "title": "Connection pools can open 60 connections (80 during a rolling update), PostgreSQL leaves 43 to them (max_connections 50): connections refused under load or at a rollout",
+   "patch": "patches/pool-exceeds-connections-postgres-deployment-postgres.yaml",
+   "change": "demo-app: HIKARI_MAX_POOL 20 -> 10 (connections per replica)",
+   "on top of": [],
+   "status": "ACCEPTED",
+   "reasons": [],
+   "report": {
+    "phase": "pool-exceeds-connections-postgres-deployment-postgres",
+    "findings": [
+     {
+      "id": "pool-exceeds-connections-postgres-deployment-postgres",
+      "rule": "POOL_EXCEEDS_CONNECTIONS",
+      "target": "postgres:Deployment/postgres"
+     }
+    ],
+    "checks": [
+     {
+      "check": "finding gone",
+      "passed": true,
+      "detail": "no longer reported"
+     },
+     {
+      "check": "rolling update under load",
+      "passed": true,
+      "detail": "demo-app 3/3 Ready, 0 connection(s) refused by PostgreSQL, 0 HTTP 5xx and 2 unanswered of 3378 request(s) in 192 s (without the patch: demo-app 3/3 Ready, demo-app-5758d46f5c-7fk6l restarted 2 times (Error), rollout stuck, 60 connection(s) refused by PostgreSQL, 0 HTTP 5xx and 0 unanswered of 1591 request(s) in 78 s)"
+     },
+     {
+      "check": "rolled out",
+      "passed": true,
+      "detail": "[Deployment/demo-app, Deployment/postgres] Ready"
+     },
+     {
+      "check": "no restart, no OOMKill",
+      "passed": true,
+      "detail": "none"
+     },
+     {
+      "check": "no failed request",
+      "passed": true,
+      "detail": "0 of 1946 request(s) failed (0 without the patch)"
+     },
+     {
+      "check": "p95 latency not worse",
+      "passed": true,
+      "detail": "7 request path(s) compared"
+     },
+     {
+      "check": "startup not slower",
+      "passed": true,
+      "detail": "none slower"
+     },
+     {
+      "check": "no new finding",
+      "passed": true,
+      "detail": "none"
+     }
+    ],
+    "stillReported": false,
+    "rollouts": {
+     "Deployment/demo-app": {
+      "before": "3/3 Ready",
+      "after": "3/3 Ready"
+     },
+     "Deployment/postgres": {
+      "before": "1/1 Ready",
+      "after": "1/1 Ready"
+     }
+    },
+    "latency": [
+     {
+      "path": "/authors/with-books?prefix=Al&size=5",
+      "p95Before": 0.087,
+      "p95After": 0.092
+     },
+     {
+      "path": "/authors?limit=20",
+      "p95Before": 0.239,
+      "p95After": 0.191
+     },
+     {
+      "path": "/books/titles?authorId=7",
+      "p95Before": 0.281,
+      "p95After": 0.288
+     },
+     {
+      "path": "/books?limit=50",
+      "p95Before": 0.035,
+      "p95After": 0.029
+     },
+     {
+      "path": "/publishers/1",
+      "p95Before": 0.009,
+      "p95After": 0.011
+     },
+     {
+      "path": "/reviews/ranking?page=400&size=50",
+      "p95Before": 0.14,
+      "p95After": 0.139
+     },
+     {
+      "path": "/reviews/search?reviewer=Alice%20Martin%2000000",
+      "p95Before": 0.042,
+      "p95After": 0.047
+     }
+    ],
+    "startup": [
+     {
+      "container": "Deployment/demo-app/demo-app",
+      "secondsAfter": 65.0,
+      "secondsBefore": 74.0
+     },
+     {
+      "container": "Deployment/postgres/postgres",
+      "secondsAfter": 0.0,
+      "secondsBefore": 0.0
+     }
+    ],
+    "status": "ACCEPTED",
+    "reasons": []
+   }
+  }
+ ],
+ "accepted": {
+  "patches": [
+   "pool-exceeds-connections-postgres-deployment-postgres"
+  ],
+  "measuredIn": "pool-exceeds-connections-postgres-deployment-postgres",
+  "findingsLeft": [
+   "JVM_HEAP_TOO_LARGE Deployment/demo-app/demo-app",
+   "REQUESTS_BELOW_USAGE Deployment/demo-app/demo-app",
+   "CPU_THROTTLED Deployment/demo-app/demo-app",
+   "REQUESTS_BELOW_USAGE Deployment/postgres/postgres",
+   "CPU_THROTTLED Deployment/postgres/postgres",
+   "WORK_MEM_SPILLS postgres:Deployment/postgres"
+  ],
+  "overlay": "overlays/accepted",
+  "rendered": "accepted-rendered.yaml",
+  "files": [
+   {
+    "name": "demo-app",
+    "finding": "pool-exceeds-connections-postgres-deployment-postgres",
+    "rule": "POOL_EXCEEDS_CONNECTIONS",
+    "kind": "Deployment",
+    "file": "overlays/accepted/pool-exceeds-connections-postgres-deployment-postgres.yaml",
+    "summary": "demo-app: HIKARI_MAX_POOL 20 -> 10 (connections per replica)"
+   }
+  ]
+ },
+ "control": {
+  "startupSeconds": {
+   "Deployment/demo-app/demo-app": [
+    74.0,
+    69.0
+   ],
+   "Deployment/postgres/postgres": [
+    0.0,
+    1.0
+   ]
+  },
+  "steadyThrottledRatio": {
+   "Deployment/demo-app/demo-app": [
+    0.1802,
+    0.1961
+   ],
+   "Deployment/postgres/postgres": [
+    0.1056,
+    0.1624
+   ]
+  },
+  "p95MaxRelativeDifference": 0.288,
+  "p95MaxDifferencePath": "/authors?limit=20",
+  "p95RelativeDifference": {
+   "/authors/with-books?prefix=Al&size=5": 0.05978808128890534,
+   "/authors?limit=20": 0.4048732348034494,
+   "/books/titles?authorId=7": 0.2517129687305344,
+   "/books?limit=50": 0.0007985170397832864,
+   "/publishers/1": 0.02396713079205659,
+   "/reviews/ranking?page=400&size=50": 0.01196602169472949,
+   "/reviews/search?reviewer=Alice%20Martin%2000000": 0.11746617466174669
+  },
+  "findings": [
+   "jvm-heap-too-large-deployment-demo-app-demo-app",
+   "requests-below-usage-deployment-demo-app-demo-app",
+   "cpu-throttled-deployment-demo-app-demo-app",
+   "requests-below-usage-deployment-postgres-postgres",
+   "cpu-throttled-deployment-postgres-postgres",
+   "work-mem-spills-postgres-deployment-postgres",
+   "pool-exceeds-connections-postgres-deployment-postgres"
+  ],
+  "intermittent": [
+   "shared-buffers-small-postgres-deployment-postgres"
+  ]
+ }
+}

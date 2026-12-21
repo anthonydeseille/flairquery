@@ -126,7 +126,8 @@ public final class InfraMrCommand {
             }
             String body = InfraDescription.body(report, overlay, files.stream().map(f -> overlay.resolve(f).toString()).toList());
             Files.writeString(dir.resolve("description.md"), body);
-            e.put("branch", "flairquery/" + fix).put("title", InfraDescription.title(report, overlay))
+            // the patch's paths start at the repository's root (deploy/...), not at the application's directory
+            e.put("branch", "flairquery/" + fix).put("patchRoot", ".").put("title", InfraDescription.title(report, overlay))
                     .put("description", dir.resolve("description.md").toString());
             return new String[] {"SELECTED", accepted.path("patches").size() + " patch(es) proven together, rendered "
                     + "manifests identical to the proven ones"};

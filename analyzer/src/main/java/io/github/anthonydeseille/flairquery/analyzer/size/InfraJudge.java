@@ -323,6 +323,10 @@ public final class InfraJudge {
         }
         d.put("p95MaxRelativeDifference", Math.round(worst * 1000) / 1000.0);
         if (worstPath != null) d.put("p95MaxDifferencePath", worstPath);
+        // a finding of one baseline run only (a cold cache, a slow startup) is intermittent: never a trap triggered
+        d.set("findings", JSON.valueToTree(again.findings().stream().map(SizingFinding::id).toList()));
+        Set<String> twice = new java.util.HashSet<>(again.findings().stream().map(SizingFinding::id).toList());
+        d.set("intermittent", JSON.valueToTree(first.findings().stream().map(SizingFinding::id).filter(id -> !twice.contains(id)).toList()));
         return d;
     }
 

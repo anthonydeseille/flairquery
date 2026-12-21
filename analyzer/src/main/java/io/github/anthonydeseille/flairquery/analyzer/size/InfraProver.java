@@ -646,6 +646,9 @@ public final class InfraProver {
                     + Math.round(e.getValue().get(0).asDouble()) + " s then " + Math.round(e.getValue().get(1).asDouble()) + " s"));
             parts.add("p95 up to " + Math.round(ctl.path("p95MaxRelativeDifference").asDouble() * 100) + " % apart ("
                     + ctl.path("p95MaxDifferencePath").asText("-") + ")");
+            List<String> once = new ArrayList<>();
+            ctl.path("intermittent").forEach(x -> once.add(x.asText()));
+            if (!once.isEmpty()) parts.add("reported by one baseline run only: " + String.join(", ", once));
             sb.append("\nControl, the baseline played twice (the replay's own noise): ").append(String.join("; ", parts))
                     .append(".\n");
         }

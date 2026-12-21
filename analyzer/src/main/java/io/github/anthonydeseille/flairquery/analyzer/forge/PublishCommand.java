@@ -46,7 +46,8 @@ public final class PublishCommand {
             System.out.println("no merge request selected in " + mr.resolve("index.json"));
             return 0;
         }
-        String app = opt.getOrDefault("app", "demo-app");
+        // the code fixes' paths start at the application's directory; mr-infra's at the repository's root ("patchRoot")
+        String app = opt.getOrDefault("app", patchRoot(mr).orElse("demo-app"));
         Publisher.Options options = new Publisher.Options(opt.getOrDefault("base", "main"), strip(app),
                 opt.getOrDefault("target-dir", "."), Boolean.parseBoolean(opt.getOrDefault("draft", "false")),
                 List.of(opt.getOrDefault("labels", "flairquery").split(",")));
@@ -73,6 +74,14 @@ public final class PublishCommand {
                     Files.readString(dir.resolve("description.md")), dir.resolve(fix + ".patch")));
         }
         return out;
+    }
+
+    /** The directory the patches' paths start from, when {@code index.json} gives one ({@code mr-infra}: the root). */
+    public static java.util.Optional<String> patchRoot(Path mr) throws Exception {
+        for (JsonNode e : JSON.readTree(mr.resolve("index.json").toFile())) {
+            if (e.hasNonNull("patchRoot")) return java.util.Optional.of(e.path("patchRoot").asText());
+        }
+        return java.util.Optional.empty();
     }
 
     /** {@code git apply -p}: {@code a/} plus the source application directory's components. */

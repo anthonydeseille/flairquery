@@ -11,7 +11,10 @@ the LLM fixes replayed from the reference patches `analyzer/src/test/resources/f
 them with real API calls). The phase 5 column is measured by the analyzer's `mr` command
 (`target/mr/scorecard.md`, `MrScorecard`): a trap is proposed when a merge request selected by `mr` resolves its
 finding, with a regression test proven red on the current code and green with the fix; `FixIT` asserts 4/6 traps
-in 3 merge requests, traps 3 and 5 deferred. Do not fix the traps in the demo app: the expected fixes
+in 3 merge requests, traps 3 and 5 deferred. The infrastructure traps (I1-I6, phase 6) are scored by `size`
+(detected), `prove-infra` (proven by a replay on kind) and `mr-infra` (`target/mr-infra/scorecard.md`,
+`InfraMrScorecard`: 5/5 proposed in 2 merge requests, I5 not triggered on profile S, asserted from the frozen
+replays by `InfraMrScorecardTest`). Do not fix the traps in the demo app: the expected fixes
 describe what FlairQuery must *propose*.
 
 Data: deterministic corpus (`corpus/generate.py`), author 7 = prolific author (5,000 books), known
@@ -105,6 +108,11 @@ each load phase lasting at least 120 s:
 |---|---|---|---|
 | dev | demo-app CPU limit 500m -> 1 -> 2 (I3), PostgreSQL CPU limit 1 -> 2 (throttled 14 % under load once the app is fast), `MaxRAMPercentage=55` (I1), `work_mem=32MB` (I4), demo-app requests 25m/64Mi -> 650m/512Mi (I2) | PostgreSQL CPU request 100m -> 475m: rejected, demo-app's CPU p95 then measured at 1553m for the 650m just accepted (a new finding); I5 not reported on the fixed code | `flairquery/infra-dev`, merge after the 3 code merge requests |
 | pool-overflow | `HIKARI_MAX_POOL` 20 -> 10 (I6) | — | `flairquery/infra-pool-overflow`: rolling update stuck without it (60 connections refused), complete with it (0 refused, 0 HTTP 5xx, 2 of 3378 requests unanswered while pods stopped) |
+
+Scorecard (`make infra-scorecard`, `target/mr-infra/scorecard.md`): **5/5 infrastructure traps proposed in 2 merge
+requests, witness clean**. I1-I4 in `flairquery/infra-dev`, I6 in `flairquery/infra-pool-overflow`, I5 not triggered:
+the dev replays never reported it, and on pool-overflow only the first baseline run did (cache hit ratio 74 % on a cold
+cache, 99.8 % in the control run): intermittent, not counted, and never "resolved" by the pool patch.
 
 p95 on the fixed code, before -> after the dev sizing: `/authors` 105 -> 37 ms, `/books/titles` 177 -> 45 ms,
 `/reviews/ranking` 125 -> 47 ms (the replay's own noise on those paths: 42 %, 36 %, 46 %). Both merge requests apply
