@@ -143,9 +143,22 @@ class EndpointLintTest {
 
     @Test
     void anUnknownReceiverIsMatchedByNameAndSaysSo() throws Exception {
-        Use u = use("@GetMapping List<?> list() { return books.findAll().stream().map(b -> b.getPublisher()).toList(); }");
+        Use u = use("private External ext;\n@GetMapping List<?> list() { return ext.wrap(books.findAll()).map(b -> b.getPublisher()); }");
         assertThat(u.verdict()).isEqualTo(READ);
         assertThat(u.reads()).allMatch(EndpointLint.Read::byName);
+    }
+
+    @Test
+    void elementsOfCollectionsOptionalsAndVarAreTypedWithoutAClasspath() throws Exception {
+        for (String body : List.of(
+                "return books.findAll().stream().filter(b -> b.getPublisher() != null).count();",
+                "var all = books.findAll(); all.forEach(b -> b.getPublisher()); return 0;",
+                "var b = books.findById(1L).orElseThrow(); b.getPublisher(); return 0;",
+                "return books.findAll(PageRequest.of(0, 1)).getContent().getFirst().getPublisher() == null ? 0 : 1;")) {
+            Use u = use("@GetMapping long list() { " + body + " }");
+            assertThat(u.verdict()).as(body).isEqualTo(READ);
+            assertThat(u.reads()).as(body).noneMatch(EndpointLint.Read::byName);
+        }
     }
 
     @Test
@@ -205,6 +218,49 @@ class EndpointLintTest {
         assertThat(EndpointLintCommand.candidate(r, u, all, new EndpointLintCommand.Measured(0.5, 50, 5))).contains("@BatchSize");
         assertThat(EndpointLintCommand.candidate(r, u, all, new EndpointLintCommand.Measured(0.05, 50, 5))).contains("occasional");
         assertThat(EndpointLintCommand.candidate(r, u, all, null)).contains("--agent URL");
+    }
+
+    /** Section.parent and Path.getParent(): seen on a real application. */
+    @Test
+    void theWholeApplicationIgnoresTheSameGetterOnAnotherKnownClass() throws Exception {
+        write("Section", "@Entity public class Section { @Id Long id; @ManyToOne private Section parent; "
+                + "@ManyToOne private Publisher source; public Section getParent() { return parent; } public Publisher getSource() { return source; } }");
+        write("Files2", """
+                class Files2 {
+                    void a(java.nio.file.Path p) { p
+                        .getParent(); }
+                    Object b(java.util.EventObject e) { return e.getSource(); }
+                    Object c(Unknown u) { return u.section().getSource(); }
+                }
+                """);
+        assertThat(new EagerLint(app).run()).filteredOn(f -> f.association().equals("Section.parent"))
+                .extracting(EagerLint.Finding::verdict).containsExactly(READ);
+        Map<String, Verdict> typed = new java.util.HashMap<>();
+        new EndpointLint(app, List.of()).application().forEach(f -> typed.put(f.association(), f.verdict()));
+        assertThat(typed).containsEntry("Section.parent", NEVER_READ).containsEntry("Section.source", READ);
+        write("Up", "class Up { Section up(Section s) { return s.getParent(); } }");
+        assertThat(new EndpointLint(app, List.of()).application()).filteredOn(f -> f.association().equals("Section.parent"))
+                .singleElement().satisfies(f -> assertThat(f.reads()).singleElement()
+                        .satisfies(s -> assertThat(s.file()).endsWith("Up.java")));
+    }
+
+    /** Optional.filter's parameter is a "? super Shelf": the read belongs to Shelf, not to Book. */
+    @Test
+    void aLambdaParameterIsTypedThroughItsWildcard() throws Exception {
+        write("Shelf", "@Entity public class Shelf { @Id Long id; @ManyToOne private Publisher publisher; "
+                + "public Publisher getPublisher() { return publisher; } }");
+        write("ShelfRepository", "public interface ShelfRepository extends JpaRepository<Shelf, Long> { Optional<Shelf> findByCode(String c); }");
+        use("private final ShelfRepository shelves;\n@GetMapping int list() { "
+                + "shelves.findByCode(\"a\").filter(s -> s.getPublisher() != null); return books.findAll().size(); }");
+        assertThat(report("GET /books").uses()).extracting(u -> u.association().association() + " " + u.verdict())
+                .containsExactlyInAnyOrder("Shelf.publisher READ", "Book.publisher NEVER_READ");
+    }
+
+    @Test
+    void anotherClassNamedLikeTheEntityHidesNothing() throws Exception {
+        write("ACommands", "interface ACommands { record Book(String title) { } }");
+        assertThat(use("@GetMapping String list() { Book b = books.findById(1L).get(); return b.label(); }").verdict()).isEqualTo(READ);
+        assertThat(use("@GetMapping int list() { return books.findAll().size(); }").verdict()).isEqualTo(NEVER_READ);
     }
 
     /** Ground truth: the endpoints on which the agent reports USELESS_EAGER are the ones found statically. */

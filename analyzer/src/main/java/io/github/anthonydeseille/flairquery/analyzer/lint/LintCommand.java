@@ -27,7 +27,7 @@ import java.util.Map;
 public final class LintCommand {
 
     public static final String USAGE = "usage: lint --source DIR [--base DIR] [--out DIR (default target/lint)] [--fail-on never-read]"
-            + " [--format text|github] [--endpoint \"GET /books\"|all [--agent URL] [--classpath JARS|FILE]]";
+            + " [--format text|github] [--classpath JARS|FILE] [--endpoint \"GET /books\"|all [--agent URL]]";
 
     private LintCommand() { }
 
@@ -55,8 +55,8 @@ public final class LintCommand {
             return EndpointLintCommand.run(source, opt, failOn);
         }
         if (opt.containsKey("base")) return diff(source, Path.of(opt.get("base")), opt, failOn, format);
-        EagerLint lint = new EagerLint(source);
-        List<EagerLint.Finding> findings = lint.run();
+        EndpointLint lint = new EndpointLint(source, EndpointLintCommand.jars(opt.get("classpath")));
+        List<EagerLint.Finding> findings = lint.application();
         Path out = Path.of(opt.getOrDefault("out", "target/lint"));
         Files.createDirectories(out);
         new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT)
@@ -83,8 +83,9 @@ public final class LintCommand {
     }
 
     static int diff(Path source, Path base, Map<String, String> opt, String failOn, String format) throws Exception {
-        List<EagerLint.Finding> head = new EagerLint(source).run();
-        List<LintDiff.Change> changes = LintDiff.compare(new EagerLint(base).run(), head);
+        List<Path> jars = EndpointLintCommand.jars(opt.get("classpath"));
+        List<EagerLint.Finding> head = new EndpointLint(source, jars).application();
+        List<LintDiff.Change> changes = LintDiff.compare(new EndpointLint(base, jars).application(), head);
         Path out = Path.of(opt.getOrDefault("out", "target/lint"));
         Files.createDirectories(out);
         ObjectMapper m = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
@@ -158,7 +159,7 @@ public final class LintCommand {
         return data(s).replace(":", "%3A").replace(",", "%2C");
     }
 
-    static ObjectNode json(Path source, EagerLint lint, List<EagerLint.Finding> findings) {
+    static ObjectNode json(Path source, EndpointLint lint, List<EagerLint.Finding> findings) {
         ObjectMapper m = new ObjectMapper();
         ObjectNode root = m.createObjectNode();
         root.put("source", source.toString());

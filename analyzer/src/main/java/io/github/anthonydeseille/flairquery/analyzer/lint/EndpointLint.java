@@ -118,11 +118,25 @@ public final class EndpointLint {
     private static final Set<String> MAPPER_TYPES = Set.of("ModelMapper", "DozerBeanMapper");
     private static final Set<String> ENTITY_MANAGERS = Set.of("EntityManager", "Session", "StatelessSession");
     private static final Pattern INHERITED_LOAD = Pattern.compile("(?:find|get|read|query|stream)\\w*|deleteById");
+    /** Collection, Stream, Optional, Page methods keeping the element type; those returning one element; those
+     *  whose lambda receives one. */
+    private static final Set<String> SAME_ELEMENT = Set.of("stream", "parallelStream", "filter", "sorted", "limit", "skip",
+            "distinct", "peek", "toList", "findFirst", "findAny", "min", "max", "or", "getContent", "reversed", "subList",
+            "takeWhile", "dropWhile", "sequential", "parallel");
+    private static final Set<String> ONE_ELEMENT = Set.of("get", "orElse", "orElseGet", "orElseThrow", "getFirst", "getLast");
+    private static final Set<String> ELEMENT_LAMBDA = Set.of("filter", "map", "flatMap", "forEach", "forEachOrdered", "peek",
+            "anyMatch", "allMatch", "noneMatch", "ifPresent", "ifPresentOrElse", "mapToInt", "mapToLong", "mapToDouble",
+            "mapToObj", "removeIf", "takeWhile", "dropWhile", "mapMulti");
+    private static final Set<String> CONTAINERS = Set.of("List", "Set", "Collection", "Iterable", "Stream", "Optional", "Page",
+            "Slice", "ArrayList", "HashSet", "LinkedHashSet", "SortedSet", "Queue", "Deque", "SequencedCollection");
     private static final Pattern JOIN_FETCH = Pattern.compile("(?i)\\bjoin\\s+fetch\\s+\\w+\\.(\\w+)");
 
     private final EagerLint lint;
     private final List<Finding> eager;
+    /** By simple name; an entity wins over another class of the same name. */
     private final Map<String, TypeDeclaration<?>> types = new LinkedHashMap<>();
+    /** Every application type of a simple name: a call is followed in all of them. */
+    private final Map<String, List<TypeDeclaration<?>>> homonyms = new HashMap<>();
     /** Simple name of a supertype -> application types extending / implementing it. */
     private final Map<String, List<TypeDeclaration<?>>> subtypes = new HashMap<>();
     private final Map<CompilationUnit, Source> sourceOf = new IdentityHashMap<>();
@@ -132,7 +146,6 @@ public final class EndpointLint {
     /** @param jars dependency jars of the application (may be empty: declared types and names are used instead) */
     public EndpointLint(Path root, Collection<Path> jars) throws IOException {
         lint = new EagerLint(root);
-        eager = lint.run();
         Path base = root.toAbsolutePath().normalize();
 
         CombinedTypeSolver solver = new CombinedTypeSolver(new ReflectionTypeSolver());
@@ -150,7 +163,13 @@ public final class EndpointLint {
             CompilationUnit cu = r.getResult().get();
             sourceOf.put(cu, s);
             sourceRoot(base.resolve(s.rel()), cu).ifPresent(sourceRoots::add);
-            for (TypeDeclaration<?> t : cu.findAll(TypeDeclaration.class)) types.putIfAbsent(t.getNameAsString(), t);
+            for (TypeDeclaration<?> t : cu.findAll(TypeDeclaration.class)) {
+                String name = t.getNameAsString();
+                homonyms.computeIfAbsent(name, k -> new ArrayList<>()).add(t);
+                boolean entity = t.isTopLevelType() && s.className().equals(name) && lint.entities().contains(name);
+                if (entity) types.put(name, t);
+                else types.putIfAbsent(name, t);
+            }
         }
         for (Path p : sourceRoots) {
             solver.add(new JavaParserTypeSolver(p, new ParserConfiguration()
@@ -159,12 +178,71 @@ public final class EndpointLint {
         for (Path jar : jars) {
             if (jar.toString().endsWith(".jar") && Files.isRegularFile(jar)) solver.add(new JarTypeSolver(jar));
         }
-        for (TypeDeclaration<?> t : types.values()) {
+        for (TypeDeclaration<?> t : allTypes()) {
             for (ClassOrInterfaceType s : supertypes(t)) {
                 subtypes.computeIfAbsent(s.getNameAsString(), k -> new ArrayList<>()).add(t);
             }
         }
-        for (TypeDeclaration<?> t : types.values()) endpoints.addAll(endpoints(t));
+        for (TypeDeclaration<?> t : allTypes()) endpoints.addAll(endpoints(t));
+        eager = typed(lint.run());
+    }
+
+    private List<TypeDeclaration<?>> allTypes() {
+        List<TypeDeclaration<?>> out = new ArrayList<>();
+        homonyms.values().forEach(out::addAll);
+        out.sort(java.util.Comparator.comparing(x -> sourceOf.get(x.findCompilationUnit().orElseThrow()).rel()));
+        return out;
+    }
+
+    /** {@link EagerLint#run()} for the whole application, without the calls known to be on another class. */
+    public List<Finding> application() { return eager; }
+
+    Set<String> entities() { return lint.entities(); }
+
+    /**
+     * Drops the reads whose receiver is known not to be the entity ({@code path.getParent()} for
+     * {@code Section.parent}); a receiver of unknown type still counts as a read.
+     */
+    private List<Finding> typed(List<Finding> findings) {
+        List<Finding> out = new ArrayList<>();
+        for (Finding f : findings) {
+            Set<String> foreign = new LinkedHashSet<>();
+            Set<String> kept = new LinkedHashSet<>();
+            boolean ambiguous = false;
+            for (Map.Entry<CompilationUnit, Source> e : sourceOf.entrySet()) {
+                if (!e.getValue().code().contains(f.getter())) continue;
+                List<Node> calls = new ArrayList<>(e.getKey().findAll(MethodCallExpr.class,
+                        c -> c.getNameAsString().equals(f.getter()) && c.getScope().isPresent()));
+                calls.addAll(e.getKey().findAll(MethodReferenceExpr.class, r -> r.getIdentifier().equals(f.getter())));
+                for (Node c : calls) {
+                    Expression scope = c instanceof MethodCallExpr x ? x.getScope().get() : ((MethodReferenceExpr) c).getScope();
+                    Optional<String> receiver = typeOf(scope, 0);
+                    boolean other = receiver.isPresent() && !mayBe(receiver.get(), f.entity());
+                    ambiguous |= receiver.isEmpty();
+                    // the text match is on the line of the dot, the call's name may be on the next one
+                    int from = scope.getEnd().map(p -> p.line).orElse(0);
+                    for (int l = from; l <= site(c).line(); l++) (other ? foreign : kept).add(e.getValue().rel() + ":" + l);
+                }
+            }
+            foreign.removeAll(kept);
+            List<Site> reads = f.reads().stream().filter(s -> !foreign.contains(s.file() + ":" + s.line())).toList();
+            Verdict v = !reads.isEmpty() ? Verdict.READ : !f.undetermined().isEmpty() ? Verdict.UNDETERMINED : Verdict.NEVER_READ;
+            out.add(new Finding(f.entity(), f.field(), f.annotation(), f.explicit(), f.inverse(), f.target(),
+                    f.declaration(), v, reads, f.undetermined(), ambiguous ? f.sameGetter() : List.of()));
+        }
+        out.sort(java.util.Comparator.comparing(Finding::verdict).thenComparing(Finding::entity).thenComparing(Finding::field));
+        return List.copyOf(out);
+    }
+
+    /** Whether a value declared as {@code type} can be an {@code entity}: itself, a subclass, a supertype. */
+    private boolean mayBe(String type, String entity) {
+        return type.equals(entity) || owners(type).contains(entity) || inherits(entity, type, 0) || inherits(type, entity, 0);
+    }
+
+    private boolean inherits(String type, String ancestor, int depth) {
+        TypeDeclaration<?> t = types.get(type);
+        return t != null && depth < 10 && supertypes(t).stream().map(ClassOrInterfaceType::getNameAsString)
+                .anyMatch(s -> s.equals(ancestor) || inherits(s, ancestor, depth + 1));
     }
 
     /** Files JavaParser could not parse: their calls are not followed. */
@@ -398,8 +476,10 @@ public final class EndpointLint {
     }
 
     private void construct(String type, int arity, Walk w) {
-        TypeDeclaration<?> t = types.get(type.replaceAll("<.*", "").replaceAll(".*\\.", ""));
-        if (t == null) return;
+        homonyms.getOrDefault(type.replaceAll("<.*", "").replaceAll(".*\\.", ""), List.of()).forEach(t -> construct(t, arity, w));
+    }
+
+    private void construct(TypeDeclaration<?> t, int arity, Walk w) {
         for (ConstructorDeclaration k : t.getConstructors()) if (accepts(k, arity)) w.follow(k);
         if (t instanceof RecordDeclaration r) {
             r.getCompactConstructors().forEach(k -> k.findAll(MethodCallExpr.class)
@@ -431,9 +511,9 @@ public final class EndpointLint {
             return;
         }
         if (receiver.isPresent()) {
-            TypeDeclaration<?> t = types.get(receiver.get());
-            if (t != null) {
-                dispatch(t, name, arity, args, at, w);
+            List<TypeDeclaration<?>> named = homonyms.getOrDefault(receiver.get(), List.of());
+            if (!named.isEmpty()) {
+                named.forEach(t -> dispatch(t, name, arity, args, at, w));
             } else if (ENTITY_MANAGERS.contains(receiver.get()) && args != null) {
                 for (Expression a : args) {
                     if (a instanceof ClassExpr k && lint.entities().contains(simple(k.getType()))) {
@@ -449,7 +529,7 @@ public final class EndpointLint {
         property(name, arity).ifPresent(p -> {
             if (associationNamed(p)) read(w, "?." + p, at, true);
         });
-        for (TypeDeclaration<?> t : types.values()) {
+        for (TypeDeclaration<?> t : allTypes()) {
             if (controller(t)) continue;
             for (MethodDeclaration m : t.getMethodsByName(name)) {
                 if (!accepts(m, arity)) continue;
@@ -558,6 +638,8 @@ public final class EndpointLint {
         if (e.isLiteralExpr()) return Optional.of("String");
         try {
             ResolvedType r = e.calculateResolvedType();
+            // a lambda parameter: Optional<Section>.filter gives ? super Section
+            if (r.isWildcard() && r.asWildcard().isBounded()) r = r.asWildcard().getBoundedType();
             if (r.isReferenceType()) {
                 String n = r.asReferenceType().getQualifiedName();
                 if (!n.equals("java.lang.Object")) return Optional.of(n.substring(n.lastIndexOf('.') + 1));
@@ -567,7 +649,14 @@ public final class EndpointLint {
         }
         if (e instanceof NameExpr n) {
             Optional<Type> declared = declaredType(n);
-            if (declared.isPresent()) return known(declared.get());
+            if (declared.isPresent()) {
+                Optional<String> k = known(declared.get());
+                if (k.isPresent()) return k;
+                Optional<Expression> init = declared.get().isVarType() ? declared.get().getParentNode()
+                        .filter(VariableDeclarator.class::isInstance).flatMap(v -> ((VariableDeclarator) v).getInitializer())
+                        : Optional.empty();
+                return init.isPresent() ? typeOf(init.get(), depth + 1) : lambdaElement(n, depth);
+            }
             boolean variable = Character.isLowerCase(n.getNameAsString().charAt(0));
             return variable ? Optional.empty() : Optional.of(n.getNameAsString());       // a class: static call
         }
@@ -579,10 +668,54 @@ public final class EndpointLint {
         if (e instanceof MethodCallExpr m) {
             TypeDeclaration<?> t = m.getScope().isEmpty() ? enclosing(m)
                     : typeOf(m.getScope().get(), depth + 1).<TypeDeclaration<?>>map(types::get).orElse(null);
-            if (t == null) return Optional.empty();
+            if (t == null || lookup(t, m.getNameAsString(), m.getArguments().size()).isEmpty()) {
+                return m.getScope().isPresent() && ONE_ELEMENT.contains(m.getNameAsString())
+                        ? element(m.getScope().get(), depth + 1) : Optional.empty();
+            }
             return lookup(t, m.getNameAsString(), m.getArguments().size()).stream().findFirst().flatMap(x -> known(x.getType()));
         }
         return Optional.empty();
+    }
+
+    /** The type of an untyped lambda parameter: the element of what the lambda is applied to. */
+    private Optional<String> lambdaElement(NameExpr n, int depth) {
+        for (Node p = n; p != null; p = p.getParentNode().orElse(null)) {
+            if (!(p instanceof com.github.javaparser.ast.expr.LambdaExpr l)
+                    || l.getParameters().stream().noneMatch(x -> x.getNameAsString().equals(n.getNameAsString()))) continue;
+            return l.getParameters().size() == 1 && l.getParentNode().orElse(null) instanceof MethodCallExpr m
+                    && m.getScope().isPresent() && ELEMENT_LAMBDA.contains(m.getNameAsString())
+                    ? element(m.getScope().get(), depth + 1) : Optional.empty();
+        }
+        return Optional.empty();
+    }
+
+    /** Element type of a collection, stream, optional or page expression; empty when unknown. */
+    private Optional<String> element(Expression e, int depth) {
+        if (depth > 20) return Optional.empty();
+        if (e instanceof EnclosedExpr p) return element(p.getInner(), depth + 1);
+        if (e instanceof NameExpr n) {
+            Optional<Type> declared = declaredType(n);
+            if (declared.isPresent() && declared.get().isVarType()) {
+                return declared.get().getParentNode().filter(VariableDeclarator.class::isInstance)
+                        .flatMap(v -> ((VariableDeclarator) v).getInitializer()).flatMap(i -> element(i, depth + 1));
+            }
+            return declared.flatMap(EndpointLint::elementOf);
+        }
+        if (!(e instanceof MethodCallExpr m)) return Optional.empty();
+        TypeDeclaration<?> t = m.getScope().isEmpty() ? enclosing(m)
+                : typeOf(m.getScope().get(), depth + 1).<TypeDeclaration<?>>map(types::get).orElse(null);
+        if (t != null) {
+            List<MethodDeclaration> found = lookup(t, m.getNameAsString(), m.getArguments().size());
+            if (!found.isEmpty()) return elementOf(found.get(0).getType());
+            return INHERITED_LOAD.matcher(m.getNameAsString()).matches() ? repositoryEntity(t) : Optional.empty();
+        }
+        return m.getScope().isPresent() && SAME_ELEMENT.contains(m.getNameAsString())
+                ? element(m.getScope().get(), depth + 1) : Optional.empty();
+    }
+
+    private static Optional<String> elementOf(Type t) {
+        if (!(t instanceof ClassOrInterfaceType c) || !CONTAINERS.contains(c.getNameAsString())) return Optional.empty();
+        return c.getTypeArguments().filter(a -> a.size() == 1).flatMap(a -> known(a.get(0)));
     }
 
     /** Declared type of a variable: the closest local, parameter or field of that name. */
@@ -593,9 +726,10 @@ public final class EndpointLint {
                 for (Parameter x : l.getParameters()) if (x.getNameAsString().equals(name)) return Optional.of(x.getType());
             }
             if (p instanceof CallableDeclaration<?> c) {
-                for (VariableDeclarator v : c.findAll(VariableDeclarator.class)) {
-                    if (v.getNameAsString().equals(name)) return Optional.of(v.getType());
-                }
+                List<Type> locals = c.findAll(VariableDeclarator.class, v -> v.getNameAsString().equals(name)).stream()
+                        .map(VariableDeclarator::getType).distinct().toList();
+                if (locals.size() == 1) return Optional.of(locals.get(0));
+                if (locals.size() > 1) return Optional.of(new com.github.javaparser.ast.type.UnknownType());
                 for (Parameter x : c.getParameters()) if (x.getNameAsString().equals(name)) return Optional.of(x.getType());
             }
             if (p instanceof RecordDeclaration r) {
@@ -613,7 +747,7 @@ public final class EndpointLint {
     private static Optional<String> known(Type t) {
         if (t.isVarType() || t.isUnknownType()) return Optional.empty();
         String n = simple(t);
-        return n.matches("[A-Z][A-Z0-9]?") || n.equals("Object") ? Optional.empty() : Optional.of(n);
+        return t.isWildcardType() || n.matches("[A-Z][A-Z0-9]?") || n.equals("Object") ? Optional.empty() : Optional.of(n);
     }
 
     private static String simple(Type t) {

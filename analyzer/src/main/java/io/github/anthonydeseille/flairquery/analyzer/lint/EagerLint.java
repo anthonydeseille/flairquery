@@ -37,7 +37,8 @@ import java.util.stream.Stream;
  *   <li>{@link Verdict#NEVER_READ}: none of the above; {@code fetch = FetchType.LAZY} is the candidate fix.</li>
  * </ul>
  * A getter name is matched without its receiver's type: a call to a method of the same name on another class
- * counts as a read (a missed EAGER, never a wrong LAZY), and the other declaring classes are listed.
+ * counts as a read (a missed EAGER, never a wrong LAZY), and the other declaring classes are listed;
+ * {@link EndpointLint#application()} then removes the calls whose receiver is known to be another class.
  * The runtime profile chooses the fix of a read association, the prover decides.
  */
 public final class EagerLint {

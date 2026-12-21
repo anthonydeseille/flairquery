@@ -767,9 +767,10 @@ NEVER_READ   Book.publisher               @ManyToOne EAGER by JPA default  src/m
 The static analysis is the main EAGER detector: usage is visible in the code, before any deployment. The agent's
 `USELESS_EAGER` stays: it gives how often and at what cost an association is read per endpoint, which picks the
 fix of a `READ` association and settles the `UNDETERMINED` ones; the prover decides between candidates (`LAZY`
-applies to the whole application, so every endpoint reading the association is replayed). A getter is matched
-by name, without its receiver's type: a call to a getter of the same name on another class counts as a read (a
-missed EAGER, never a wrong `LAZY`), and the other classes declaring it are listed. On the demo app the only
+applies to the whole application, so every endpoint reading the association is replayed). Getters are matched by
+name, then the calls whose receiver is known to be another class are dropped (`path.getParent()` is not a read of
+`Section.parent`); a receiver of unknown type counts as a read (a missed EAGER, never a wrong `LAZY`), and the
+other classes declaring the getter are then listed. On the demo app the only
 association reported is trap 2, `Book.publisher`, never read (`EagerLintTest`); `Book.author` and `Review.book`
 are already `LAZY`.
 
@@ -837,7 +838,8 @@ from 80 %, `LAZY` + `JOIN FETCH` / `@EntityGraph` (or keep EAGER when it is load
 unread); in between, `@BatchSize` compared with `JOIN FETCH`. The prover still decides. Output:
 `target/lint/lint-endpoint.json`.
 
-The class a method is called on comes from JavaParser's symbol solver, then from the declared type of the variable;
+The class a method is called on comes from JavaParser's symbol solver, then from the declared types (elements of
+collections, streams and `Optional` included: `books.findAll().stream().map(b -> ...)`);
 when neither knows, the call is matched by name on the whole application and marked `(matched by name)`: this can
 hide a useless EAGER, not invent one. `CP=` (jars, or the file written by `mvn dependency:build-classpath`) gives
 the solver the dependencies and reduces those matches; the demo gives the same result without it.
@@ -1360,7 +1362,7 @@ every minute so that it never grows with the application's lifetime.
 15. **Rows read are counted on result set classes whose name contains `ResultSet`** (`PgResultSet`,
     `HikariProxyResultSet`, `JdbcResultSet`, `ResultSetImpl`...): a name pre-filter that keeps startup cheap.
     A driver naming its result sets otherwise would not have its rows counted (everything else works).
-16. **`lint` is text-based**: getters are matched by name (no type resolution), a field read inside its entity
+16. **`lint` reads sources only**: a getter called on a value of unknown type counts as a read, a field read inside its entity
     is seen only when navigated (`publisher.getName()`, `getPublisher()`), not when passed as a value; Kotlin
     sources and XML mappings (`orm.xml`) are not read. Per endpoint, only Spring MVC controllers are entry points,
     and events, aspects, interceptors, listeners and reflective calls are not followed: an association read only
