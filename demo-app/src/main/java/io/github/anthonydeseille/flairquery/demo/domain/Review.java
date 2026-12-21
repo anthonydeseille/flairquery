@@ -24,6 +24,9 @@ public class Review {
     @JoinColumn(name = "book_id", nullable = false)
     private Book book;
 
+    @ManyToOne
+    private Author reviewer;
+
     private short rating;
 
     /** TRAP 4: filtered on by GET /reviews/search, intentionally NOT indexed. */

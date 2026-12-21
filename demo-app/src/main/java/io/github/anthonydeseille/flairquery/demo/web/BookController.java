@@ -33,4 +33,8 @@ public class BookController {
     public List<BookTitleDto> titles(@RequestParam long authorId) {
         return books.titlesOfAuthor(authorId);
     }
+
+    static String publisherOf(io.github.anthonydeseille.flairquery.demo.domain.Book b) {
+        return String.valueOf(b.getPublisher());
+    }
 }
