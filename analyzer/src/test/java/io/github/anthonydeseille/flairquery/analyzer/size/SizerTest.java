@@ -222,8 +222,12 @@ class SizerTest {
         ObjectNode i = infra(1, 10);
         ((ObjectNode) i.path("containers").get(0).path("cpu")).put("rateSamples", 2);
         List<SizingFinding> fs = new Sizer("30m", null).size(i, JSON.createObjectNode());
-        assertThat(fs).noneMatch(f -> f.rule().equals(Sizer.Rule.REQUESTS_BELOW_USAGE.name())
-                && f.target().equals(InfraScorecard.DEMO));
+        // the CPU p95 is not judged on 2 samples, the memory peak is (64Mi for 390 MiB)
+        SizingFinding r = only(fs, Sizer.Rule.REQUESTS_BELOW_USAGE, InfraScorecard.DEMO);
+        assertThat(r.recommended()).containsKey("memoryRequest").doesNotContainKey("cpuRequest");
+        ((ObjectNode) i.path("containers").get(0).path("memory")).put("workingSetMaxBytes", 50 * MI);
+        assertThat(new Sizer("30m", null).size(i, JSON.createObjectNode())).noneMatch(f -> f.rule()
+                .equals(Sizer.Rule.REQUESTS_BELOW_USAGE.name()) && f.target().equals(InfraScorecard.DEMO));
         // fq-store: usage within its requests, no throttling
         assertThat(fs).noneMatch(f -> f.target().startsWith("Deployment/fq-store"));
     }

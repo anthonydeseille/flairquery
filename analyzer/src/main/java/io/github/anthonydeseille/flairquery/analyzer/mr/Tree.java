@@ -16,14 +16,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 /** Throw-away copies of the application's source tree, and the commands run in them. */
-final class Tree {
+public final class Tree {
 
     static final Set<String> SKIPPED = Set.of("target", ".git", "build", ".gradle", "node_modules", ".idea");
 
     private Tree() { }
 
     /** Copies a source tree, without build output, VCS or IDE folders. */
-    static void copy(Path from, Path to) throws IOException {
+    public static void copy(Path from, Path to) throws IOException {
         Files.walkFileTree(from, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
@@ -40,7 +40,7 @@ final class Tree {
         });
     }
 
-    static void delete(Path dir) throws IOException {
+    public static void delete(Path dir) throws IOException {
         if (!Files.exists(dir)) return;
         try (Stream<Path> all = Files.walk(dir)) {
             for (Path p : all.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);

@@ -288,6 +288,7 @@ class InfraProveTest {
     void cpuFindingSilentOnTheReferenceForLackOfSamplesIsNotNew() {
         ObjectNode ref = SizerTest.infra(1, 10);
         ((ObjectNode) demo(ref).path("cpu")).put("rateSamples", 3);   // the CPU rules stay silent
+        ((ObjectNode) demo(ref).path("requests")).put("memoryBytes", 512 * MI);   // memory enough: only the CPU is at stake
         ((ObjectNode) demo(ref).path("cpu")).put("throttledRatio", 0.0);
         ((ObjectNode) demo(ref).path("startup")).put("throttledRatio", 0.0);
         InfraMeasurement before = measure("baseline", ref, SizerTest.tempQueries(), latencies(0.08, 2.0), 0, ready());
@@ -297,6 +298,7 @@ class InfraProveTest {
         ((ObjectNode) demo(after).path("cpu")).put("throttledRatio", 0.0);
         ((ObjectNode) demo(after).path("startup")).put("throttledRatio", 0.0);
         ((ObjectNode) after.path("postgres").path("settings").path("work_mem")).put("bytes", 32 * MI);
+        ((ObjectNode) demo(after).path("requests")).put("memoryBytes", 512 * MI);
         ObjectNode none = (ObjectNode) SizerTest.tempQueries();
         ((ObjectNode) none.path("queries").get(0)).put("tempBlksWritten", 0);
 
@@ -480,6 +482,19 @@ class InfraProveTest {
                 .contains("Control, the baseline played twice (the replay's own noise): Deployment/demo-app/demo-app startup "
                         + "65 s then 71 s; p95 up to 18 % apart (/books?limit=50).")
                 .contains("phase 6 replay: 1/2 recommendation(s) proven on deploy/k8s/overlays/dev (profile S, 30 timed rounds)");
+    }
+
+    @Test
+    void cpuFindingSilentForLackOfSamplesIsNotMeasurableNotResolved() {
+        SizingFinding i3 = SizerTest.only(findings(1, 10), Sizer.Rule.CPU_THROTTLED, InfraScorecard.DEMO);
+        ObjectNode short_ = SizerTest.infra(1, 10);
+        ((ObjectNode) demo(short_).path("cpu")).put("rateSamples", 3);
+        assertThat(InfraProver.cpuUnmeasured(i3, measure("p", short_, SizerTest.tempQueries(), latencies(0.08, 2.0), 0, ready())))
+                .isEqualTo("3 CPU rate sample(s) on Deployment/demo-app/demo-app, 4 needed");
+        assertThat(InfraProver.cpuUnmeasured(i3, measure("p", SizerTest.infra(1, 10), SizerTest.tempQueries(), latencies(0.08, 2.0), 0, ready())))
+                .isNull();
+        SizingFinding i4 = SizerTest.only(findings(1, 10), Sizer.Rule.WORK_MEM_SPILLS, "postgres:");
+        assertThat(InfraProver.cpuUnmeasured(i4, measure("p", short_, SizerTest.tempQueries(), latencies(0.08, 2.0), 0, ready()))).isNull();
     }
 
     @Test

@@ -94,6 +94,23 @@ final class Relocation {
     }
 
     /** Rendered Deployments by name. */
+    /** Replaces container images ({@code from -> to}) in the Deployments; returns the {@code from} images found. */
+    static Set<String> replaceImages(List<ObjectNode> items, Map<String, String> images) {
+        Set<String> found = new java.util.TreeSet<>();
+        for (JsonNode d : deployments(items).values()) {
+            JsonNode pod = d.path("spec").path("template").path("spec");
+            for (String list : List.of("initContainers", "containers")) {
+                for (JsonNode c : pod.path(list)) {
+                    String to = images.get(c.path("image").asText());
+                    if (to == null) continue;
+                    found.add(c.path("image").asText());
+                    ((ObjectNode) c).put("image", to);
+                }
+            }
+        }
+        return found;
+    }
+
     static Map<String, JsonNode> deployments(List<? extends JsonNode> items) {
         Map<String, JsonNode> out = new LinkedHashMap<>();
         for (JsonNode i : items) {

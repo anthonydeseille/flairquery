@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Creates or refreshes the public sandbox repository of the demo app, where FlairQuery opens its pull requests
-# (phase 5): the demo app at the repository's root, the Maven wrapper, a README saying what the repository is, and
-# a CI that runs the demo's tests (the regression tests added by the pull requests included).
+# (phase 5): the demo app at the repository's root, the Maven wrapper, its Kubernetes manifests (deploy/, for the
+# sizing pull requests of phase 6), a README saying what the repository is, and a CI that runs the demo's tests (the
+# regression tests added by the pull requests included) and renders every overlay.
 #
 #   scripts/sandbox-init.sh OWNER/NAME            create it if missing (public, no issues / wiki), push main
 #   scripts/sandbox-init.sh OWNER/NAME --dry-run  only assemble the content in target/sandbox (nothing leaves)
@@ -14,7 +15,7 @@ SLUG="${1:?usage: scripts/sandbox-init.sh OWNER/NAME [--dry-run]}"
 DRY_RUN="${2:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$ROOT/target/sandbox"
-SHA="$(git -C "$ROOT" log -1 --format=%h -- demo-app)"  # last change of the demo, not of FlairQuery
+SHA="$(git -C "$ROOT" log -1 --format=%h -- demo-app deploy/k8s deploy/postgres)"  # last change of the demo, not of FlairQuery
 GIT=(git -c credential.helper= -c 'credential.helper=!gh auth git-credential')
 
 rm -rf "$WORK"
@@ -34,6 +35,9 @@ fi
 find "$WORK" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 (cd "$ROOT/demo-app" && tar --exclude=./target -cf - .) | (cd "$WORK" && tar -xf -)
 cp "$ROOT/mvnw" "$ROOT/mvnw.cmd" "$WORK/"
+# the manifests, at the same paths as in FlairQuery: the sizing pull requests apply on them as they are
+mkdir -p "$WORK/deploy"
+cp -R "$ROOT/deploy/k8s" "$ROOT/deploy/postgres" "$WORK/deploy/"
 mkdir -p "$WORK/.mvn/wrapper" "$WORK/.github/workflows"
 cp "$ROOT/.mvn/wrapper/maven-wrapper.properties" "$WORK/.mvn/wrapper/"
 printf 'target/\n.idea/\n*.iml\n.DS_Store\n' > "$WORK/.gitignore"
@@ -52,9 +56,12 @@ Each pull request carries:
   fewer SQL statements and less SQL time per request (plans before / after for an index);
 - a regression test, proven to fail on the current code and to pass with the fix (the CI below runs it).
 
+Sizing pull requests change the Kubernetes manifests (\`deploy/k8s\`) instead: their proof is a replay of the
+manifests on a kind cluster, before / after, under the same load.
+
 Please do not open issues or pull requests here: use the [FlairQuery repository](https://github.com/anthonydeseille/flairquery).
 
-Content: FlairQuery \`demo-app/\` at commit \`$SHA\`. Licensed under the Apache License 2.0, like FlairQuery.
+Content: FlairQuery \`demo-app/\`, \`deploy/k8s/\` and \`deploy/postgres/\` at commit \`$SHA\`. Licensed under the Apache License 2.0, like FlairQuery.
 EOF
 
 cat > "$WORK/.github/workflows/ci.yml" <<'EOF'
@@ -82,6 +89,17 @@ jobs:
           cache: maven
       - name: Build and tests
         run: ./mvnw -B verify
+
+  manifests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every overlay renders
+        run: |
+          for o in deploy/k8s/overlays/*/; do
+            echo "== $o"; kubectl kustomize --load-restrictor=LoadRestrictionsNone "$o" > /dev/null
+          done
 EOF
 cp "$ROOT/LICENSE" "$WORK/LICENSE"
 

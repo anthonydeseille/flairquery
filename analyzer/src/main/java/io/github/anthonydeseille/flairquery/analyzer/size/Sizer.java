@@ -211,8 +211,9 @@ public final class Sizer {
 
     java.util.Optional<SizingFinding> requests(String target, JsonNode c) {
         JsonNode cpu = c.path("cpu");
-        if (cpu.path("rateSamples").asInt() < MIN_RATE_SAMPLES) return java.util.Optional.empty();
-        long p95 = cpu.path("usageP95Millis").asLong(0);
+        // the CPU p95 needs enough rate samples; the memory peak does not
+        boolean cpuMeasured = cpu.path("rateSamples").asInt() >= MIN_RATE_SAMPLES;
+        long p95 = cpuMeasured ? cpu.path("usageP95Millis").asLong(0) : 0;
         long wsMax = c.path("memory").path("workingSetMaxBytes").asLong(0);
         JsonNode req = c.path("requests");
         Long cpuReq = req.hasNonNull("cpuMillis") ? req.get("cpuMillis").asLong() : null;

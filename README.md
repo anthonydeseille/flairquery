@@ -889,9 +889,16 @@ ratio stays near 100 % whatever the limit and is reported, not judged; when it s
 finding that does not show up in the baseline is inconclusive; one on the collector or its store is skipped.
 
 ```bash
-make prove-infra OVERLAY=dev                 # ~35 min -> target/infra-proofs/dev
-make prove-infra OVERLAY=pool-overflow FINDING=pool-exceeds-connections-postgres-deployment-postgres
+make image-fixed                             # the demo with the code fixes of target/mr (flairquery/demo-app:fixed)
+make prove-infra OVERLAY=dev FIXED=1         # ~40 min -> target/infra-proofs/dev, measured on that image
+make prove-infra OVERLAY=pool-overflow FIXED=1 FINDING=pool-exceeds-connections-postgres-deployment-postgres
 ```
+
+Sizing is proven **after the code fixes**, never for waste: `image-fixed` builds the demo app as committed plus the code
+fixes `mr` selected, and `FIXED=1` replays the overlay with that image (`--image FROM=TO --code-fixes ...`); the
+report names the fixes it contains. Each load phase lasts at least 120 s (`--min-load`): a fast application would
+otherwise end it before the kubelet has refreshed its CPU counters 4 times, and the CPU rules would stay silent for
+lack of data, which is reported as "not measurable", never as resolved.
 
 `target/infra-proofs/<overlay>/` holds the patches (`patches/`), the overlays replayed (`overlays/`, and
 `overlays/accepted`: every accepted patch), every phase's measurements, `report.json` (each check with its figures)
@@ -899,6 +906,26 @@ and `proofs.md`. A patch the API server refuses (a request above its limit) is r
 on failure or interruption (`KEEP=1` keeps it). On macOS the target runs under `caffeinate -i`: a host that goes to
 idle sleep freezes the cluster VM, and the startups measured then took 6 to 12 minutes. A baseline whose requests fail although every workload rolled out
 stops the replay: the environment is broken, nothing could be proven.
+
+**Merge requests of the proven sizing (`mr-infra`, phase 6).** One merge request per overlay, not per patch: the
+patches were proven stacked, each measured with the previous ones applied (a smaller heap was rejected without the
+larger CPU limit), so only the whole stack is proven. It adds a Kustomize component next to the overlay
+(`<overlay>/flairquery-sizing/`, the patches in their proving order) and one `components:` line to the overlay;
+nothing existing is rewritten.
+
+```bash
+make mr-infra OVERLAY=dev        # dry run -> target/mr-infra/dev/index.json, infra-dev/description.md + .patch
+make mr-publish GITHUB_REPO=owner/name MR_DIR=target/mr-infra/dev   # or sandbox-publish, as for the code fixes
+```
+
+- written only when the changed overlay renders exactly the manifests proven (`accepted-rendered.yaml`, saved by
+  `prove-infra`): an overlay changed since the replay is NOT_PROVEN, to be replayed;
+- DEFERRED while code fixes selected by `mr` (`target/mr/index.json`) were not in the image measured;
+- the description holds the findings, every patch with its checks, the p95 per request without any change and with
+  all of them next to the replay's own noise, the patches not included and why, and review notes (PostgreSQL
+  restarted, rolling update of a pool change, higher requests, overlays built on this one);
+- published by `publish` like the code fixes (branch `flairquery/infra-<overlay>`); the sandbox now holds
+  `deploy/k8s` and `deploy/postgres`, and its CI renders every overlay.
 
 Measuring a fix (here trap 4, the missing index on `review.reviewer_name`):
 

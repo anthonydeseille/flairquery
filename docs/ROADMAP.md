@@ -89,8 +89,11 @@ replayed in the throwaway namespace `fq-prove` (workloads restarted cold, databa
 patches proven stacked (CPU first, requests last) against the latest accepted measurement, a control phase
 measuring the replay's own noise, which the latencies are judged against; on kind, profile S: I1-I4 accepted (I3 in two steps, 500m -> 1 -> 2), I5
 inconclusive (resolved by I4), I6 accepted on `pool-overflow` (pool 20 -> 10, sized for the pod a rolling update adds):
-a rolling update under load gets stuck without the patch and completes with it. Next: step 4, the Kustomize merge requests through
-`mr`/`publish`, then the scorecard and release 0.6.0.
+a rolling update under load gets stuck without the patch and completes with it. Step 4 (`mr-infra`: one merge request
+per overlay holding the patches proven together, as a Kustomize component; written only if the overlay renders exactly
+the manifests proven, deferred until the code fixes are part of the measurement; replay on the demo built with its code
+fixes, `make image-fixed` + `FIXED=1`; sandbox with `deploy/`) done: `infra-dev` (5 patches) and `infra-pool-overflow`
+(I6). Next: step 5, the scorecard and release 0.6.0.
 - API pods: requests/limits from the real p95, CPU throttling, JVM heap/GC,
   `MaxRAMPercentage` consistent with the memory limit; VPA in recommendation mode as a source
 - Database: `work_mem` (from `temp_blks_written`), `shared_buffers`, `effective_cache_size`

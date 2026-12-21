@@ -50,8 +50,8 @@ public final class Publisher {
             return done(r, latest.merged() ? Status.MERGED : Status.CLOSED, latest.url(), latest.merged()
                     ? "already merged" : "closed by a reviewer: not reopened (delete the branch's requests to propose it again)");
         }
-        String message = r.title() + "\n\nProven by FlairQuery (fix " + r.fix() + "): the pull request describes the problem,"
-                + " the proof and the regression test.\n";
+        String message = r.title() + "\n\nProven by FlairQuery (fix " + r.fix() + "): the pull request describes the problem"
+                + " and its proof.\n";
         String notApplied = git.prepare(r.branch(), r.patch(), options.strip(), options.directory(), message);
         if (notApplied != null) return done(r, Status.NOT_APPLIED, latest == null ? null : latest.url(), notApplied);
         boolean codeChanged = !git.sameAsRemote(r.branch());

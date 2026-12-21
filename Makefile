@@ -77,12 +77,23 @@ size: ## Infrastructure sizing findings (phase 6) from the cluster's collector (
 	    --window $(or $(WINDOW),30m); rc=$$?; kill $$pf; exit $$rc
 
 .PHONY: prove-infra
-prove-infra: ## Replay each sizing recommendation of OVERLAY on kind in the throwaway namespace fq-prove (PROFILE=S PROVE_ROUNDS=60 [FINDING=id,id] [KEEP=1]) -> target/infra-proofs/OVERLAY
+prove-infra: ## Replay each sizing recommendation of OVERLAY on kind in the throwaway namespace fq-prove (PROFILE=S PROVE_ROUNDS=60 [FIXED=1 after image-fixed] [FINDING=id,id] [KEEP=1]) -> target/infra-proofs/OVERLAY
 	@# macOS: no idle sleep during the replay (a sleeping host freezes the cluster VM: startups of 6-12 min measured)
 	$(if $(shell command -v caffeinate),caffeinate -i,) java -jar analyzer/target/flairquery-analyzer.jar prove-infra --overlay deploy/k8s/overlays/$(OVERLAY) \
 	  --out target/infra-proofs/$(OVERLAY) --kubectl $(KUBECTL_BIN) --context $(KUBE_CONTEXT) \
 	  --profile $(or $(PROFILE),S) --rounds $(or $(PROVE_ROUNDS),60) $(if $(FINDING),--finding $(FINDING),) \
-	  $(if $(KEEP),--keep true,)
+	  $(if $(KEEP),--keep true,) \
+	  $(if $(FIXED),--image flairquery/demo-app:dev=flairquery/demo-app:fixed --code-fixes $$(paste -sd, target/docker/fixed/fixes.txt),)
+
+.PHONY: image-fixed mr-infra
+image-fixed: ## Build the demo app with the code fixes of target/mr (flairquery/demo-app:fixed) and load it into the cluster, for prove-infra FIXED=1
+	scripts/image-fixed.sh target/mr
+	$(MAKE) --no-print-directory load-images IMAGES_TO_LOAD=flairquery/demo-app:fixed
+
+mr-infra: ## Merge request of the sizing proven on OVERLAY (phase 6, dry run: nothing pushed; deferred when the code fixes of target/mr were not measured) -> target/mr-infra/OVERLAY
+	java -jar analyzer/target/flairquery-analyzer.jar mr-infra --proofs target/infra-proofs/$(OVERLAY) \
+	  --overlay deploy/k8s/overlays/$(OVERLAY) --out target/mr-infra/$(OVERLAY) --kubectl $(KUBECTL_BIN) \
+	  $(if $(wildcard target/mr/index.json),--code-mrs target/mr,)
 
 size-local: ## Sizing findings from the local collector (PostgreSQL and JVM only, no Kubernetes) -> target/size
 	java -jar analyzer/target/flairquery-analyzer.jar size --collector http://localhost:$(or $(COLLECTOR_PORT),9465) \
@@ -113,13 +124,13 @@ sandbox-init: ## Create or refresh the public sandbox repo of the demo (SANDBOX=
 	scripts/sandbox-init.sh $(SANDBOX) $(if $(DRY_RUN),--dry-run)
 
 sandbox-publish: ## Open the merge requests of target/mr as pull requests on the sandbox (token from gh auth, or GITHUB_TOKEN)
-	GITHUB_TOKEN=$${GITHUB_TOKEN:-$$(gh auth token)} $(MAKE) --no-print-directory mr-publish GITHUB_REPO=$(SANDBOX) TARGET_DIR=.
+	GITHUB_TOKEN=$${GITHUB_TOKEN:-$$(gh auth token)} $(MAKE) --no-print-directory mr-publish GITHUB_REPO=$(SANDBOX) TARGET_DIR=. $(if $(MR_DIR),MR_DIR=$(MR_DIR),)
 
 .PHONY: mr-publish
-mr-publish: ## Open the merge requests of target/mr as GitHub pull requests (GITHUB_REPO=owner/name [BASE=main] [TARGET_DIR=.] [DRAFT=true]); needs GITHUB_TOKEN
+mr-publish: ## Open the merge requests of target/mr (or MR_DIR=target/mr-infra/dev) as GitHub pull requests (GITHUB_REPO=owner/name [BASE=main] [TARGET_DIR=.] [DRAFT=true]); needs GITHUB_TOKEN
 	@test -n "$(GITHUB_REPO)" || { echo "GITHUB_REPO=owner/name is required"; exit 2; }
 	./mvnw -B -q -pl core,analyzer -am package -DskipTests
-	java -jar analyzer/target/flairquery-analyzer.jar publish --mr target/mr --github $(GITHUB_REPO) \
+	java -jar analyzer/target/flairquery-analyzer.jar publish --mr $(or $(MR_DIR),target/mr) --github $(GITHUB_REPO) \
 	  --base $(or $(BASE),main) --target-dir $(or $(TARGET_DIR),.) --draft $(or $(DRAFT),false)
 
 .PHONY: openlibrary
@@ -221,12 +232,17 @@ images: jars ## Build the agent, demo app, collector and tools images
 
 build: images ## Build images and load them into the cluster
 	docker image inspect postgres:16 >/dev/null 2>&1 || docker pull -q postgres:16
+	$(MAKE) --no-print-directory load-images
+
+IMAGES_TO_LOAD ?= $(IMAGES) postgres:16
+.PHONY: load-images
+load-images:
 ifeq ($(CLUSTER_TOOL),k3d)
-	$(K3D) image import -c $(CLUSTER_NAME) $(IMAGES) postgres:16
+	$(K3D) image import -c $(CLUSTER_NAME) $(IMAGES_TO_LOAD)
 else
 	@# `kind load docker-image` fails on multi-platform images with Docker's containerd image store
 	@# ("content digest ... not found"): fall back to a single-platform archive (deleted right after).
-	@mkdir -p $(DOCKER_CTX) && for img in $(IMAGES) postgres:16; do \
+	@mkdir -p $(DOCKER_CTX) && for img in $(IMAGES_TO_LOAD); do \
 	  if $(KIND) load docker-image --name $(CLUSTER_NAME) $$img >/dev/null 2>&1; then echo "loaded $$img"; else \
 	  docker save --platform linux/$(DOCKER_ARCH) -o $(DOCKER_CTX)/img.tar $$img && \
 	  $(KIND) load image-archive --name $(CLUSTER_NAME) $(DOCKER_CTX)/img.tar >/dev/null && \

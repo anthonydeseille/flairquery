@@ -59,14 +59,19 @@ public final class InfraProver {
      * @param namespace         throwaway namespace (deleted first if it exists, and at the end)
      * @param profile           corpus profile loaded once (S, M)
      * @param rounds            timed load rounds per phase (plus one warm-up round)
+     * @param minLoadSeconds    more rounds until the load has lasted this long (CPU rates need several kubelet refreshes)
      * @param collectorInterval collector cycle in the replay, seconds
      * @param loadUrl           base URL the load job calls
      * @param only              finding ids to prove (empty: all)
      * @param keep              keep the namespace at the end
+     * @param images            images replaced in the replay (the application built with its proven code fixes: an
+     *                          infrastructure is never sized for waste), by image as written in the overlay
+     * @param codeFixes         the code fixes those images contain, reported with the proofs
      * @param database          the database Deployment, started (and Ready) before the applications in each phase
      */
-    public record Options(Path repo, Path overlay, Path out, String namespace, String profile, int rounds,
-                          int collectorInterval, String loadUrl, Set<String> only, boolean keep, String database) { }
+    public record Options(Path repo, Path overlay, Path out, String namespace, String profile, int rounds, int minLoadSeconds,
+                          int collectorInterval, String loadUrl, Set<String> only, boolean keep, String database,
+                          Map<String, String> images, List<String> codeFixes) { }
 
     private final Options o;
     private final Kube kube;
@@ -134,6 +139,11 @@ public final class InfraProver {
                     // sized again on the reference: an earlier patch may have resolved it or changed its figures
                     SizingFinding f = reference.findings().stream().filter(x -> x.id().equals(first.id())).findFirst()
                             .orElse(null);
+                    if (f == null && cpuUnmeasured(first, reference) != null) {
+                        skip(proof, "INCONCLUSIVE", "not measurable after the patches accepted before: "
+                                + cpuUnmeasured(first, reference) + " (lengthen the phases: --min-load)");
+                        break;
+                    }
                     if (f == null) {
                         skip(proof, "INCONCLUSIVE", "no longer reported once the patches accepted before were applied ("
                                 + accepted.stream().map(InfraPatches.Patch::findingId).toList() + ")");
@@ -184,8 +194,14 @@ public final class InfraProver {
             result.put("measuredIn", reference.phase());
             result.put("findingsLeft", reference.findings().stream().map(f -> f.rule() + " " + f.target()).toList());
             if (!accepted.isEmpty()) {
-                overlay("accepted", accepted);
+                Path dir = overlay("accepted", accepted);
                 result.put("overlay", "overlays/accepted");
+                // what was proven, as rendered: a merge request must render exactly this
+                Files.writeString(o.out().resolve("accepted-rendered.yaml"), kustomize(kube, dir));
+                result.put("rendered", "accepted-rendered.yaml");
+                result.put("files", accepted.stream().map(p -> Map.of("finding", p.findingId(), "rule", p.rule(),
+                        "kind", p.kind(), "name", p.name(), "file", "overlays/accepted/" + p.fileName(),
+                        "summary", p.summary())).toList());
             }
             report(baseline, proofs, result, drift);
             return 0;
@@ -262,7 +278,7 @@ public final class InfraProver {
         Map<String, InfraMeasurement.Rollout> rollouts = rollouts(cycled);
         rollouts.forEach((k, v) -> log("  " + k + ": " + v.detail()));
 
-        log("  load: " + o.rounds() + " timed round(s) + 1 warm-up");
+        log("  load: " + o.rounds() + " timed round(s) + 1 warm-up, at least " + o.minLoadSeconds() + " s");
         InfraMeasurement.Load load = InfraMeasurement.Load.parse(load());
         log("  " + load.requests() + " request(s), " + load.errors() + " failed");
         Thread.sleep(Duration.ofSeconds(2L * o.collectorInterval() + 5).toMillis());   // last cycles after the load
@@ -289,6 +305,19 @@ public final class InfraProver {
         return m;
     }
 
+    /**
+     * Why a CPU-based finding cannot be judged on a measurement (too few CPU rate samples on its container), null when
+     * it can: silent for lack of data is not resolved.
+     */
+    static String cpuUnmeasured(SizingFinding f, InfraMeasurement m) {
+        if (!f.rule().equals(Sizer.Rule.CPU_THROTTLED.name()) && !f.rule().equals(Sizer.Rule.REQUESTS_BELOW_USAGE.name())) {
+            return null;
+        }
+        int samples = m.container(f.target()).path("cpu").path("rateSamples").asInt(0);
+        return samples >= Sizer.MIN_RATE_SAMPLES ? null
+                : samples + " CPU rate sample(s) on " + f.target() + ", " + Sizer.MIN_RATE_SAMPLES + " needed";
+    }
+
     /** Deployments holding the pools of the finding to prove, none when there is no such finding. */
     static List<String> pooled(List<SizingFinding> findings, Set<String> only) {
         List<String> names = new ArrayList<>();
@@ -308,7 +337,7 @@ public final class InfraProver {
         log("  rolling update of " + rolling + " under load");
         Instant t0 = Instant.now();
         long refused = refusedConnections();
-        startLoad(1_000_000);   // until the rollout ends
+        startLoad(1_000_000, 0);   // until the rollout ends
         kube.run(null, Duration.ofMinutes(1), withArgs(List.of("-n", o.namespace(), "rollout", "restart"),
                 rolling.stream().map(d -> "deployment/" + d).toList()));
         Map<String, InfraMeasurement.Rollout> r = rollouts(rolling);
@@ -400,14 +429,14 @@ public final class InfraProver {
 
     /** Runs the load job, returns its output. */
     private String load() throws Exception {
-        startLoad(o.rounds() + 1);
+        startLoad(o.rounds() + 1, o.minLoadSeconds());
         String status = waitJob(LOAD_JOB, LOAD_TIMEOUT);
         String out = kube.exec(null, Duration.ofMinutes(1), "-n", o.namespace(), "logs", "job/" + LOAD_JOB).out();
         if (status.equals("timed out")) throw new IOException("load did not finish in " + LOAD_TIMEOUT.toMinutes() + " min");
         return out;   // a failed job (requests not answered) is a measurement, not an error
     }
 
-    private void startLoad(int rounds) throws Exception {
+    private void startLoad(int rounds, int minSeconds) throws Exception {
         String name = LOAD_JOB;
         kube.exec(null, Duration.ofMinutes(2), "-n", o.namespace(), "delete", "job", name, "--ignore-not-found",
                 "--wait=true");
@@ -422,7 +451,9 @@ public final class InfraProver {
         ObjectNode c = pod.putArray("containers").addObject().put("name", "load").put("image", "flairquery/tools:dev")
                 .put("imagePullPolicy", "IfNotPresent");
         c.putArray("command").add("bash").add("/traffic/traffic.sh").add(o.loadUrl()).add(Integer.toString(rounds));
-        c.putArray("env").addObject().put("name", "FQ_TRAFFIC_TIMINGS").put("value", "1");
+        var env = c.putArray("env");
+        env.addObject().put("name", "FQ_TRAFFIC_TIMINGS").put("value", "1");
+        env.addObject().put("name", "FQ_TRAFFIC_MIN_SECONDS").put("value", Integer.toString(minSeconds));
         c.putArray("volumeMounts").addObject().put("name", "traffic").put("mountPath", "/traffic");
         ObjectNode res = c.putObject("resources");
         res.putObject("requests").put("cpu", "50m").put("memory", "32Mi");
@@ -460,10 +491,19 @@ public final class InfraProver {
 
     /** Renders an overlay into relocated objects. */
     private List<ObjectNode> render(Path overlay) throws Exception {
-        String yaml = kube.run(null, Duration.ofMinutes(2), "kustomize", "--load-restrictor=LoadRestrictionsNone",
-                overlay.toString());
+        String yaml = kustomize(kube, overlay);
         String json = kube.run(yaml, Duration.ofMinutes(2), "create", "--dry-run=client", "-o", "json", "-f", "-");
-        return Relocation.relocate(Relocation.parseObjects(json), o.namespace(), o.collectorInterval());
+        List<ObjectNode> items = Relocation.relocate(Relocation.parseObjects(json), o.namespace(), o.collectorInterval());
+        Set<String> missing = new java.util.TreeSet<>(o.images().keySet());
+        missing.removeAll(Relocation.replaceImages(items, o.images()));
+        if (!missing.isEmpty()) throw new IOException("image(s) to replace not found in " + overlay + ": " + missing);
+        return items;
+    }
+
+    /** The manifests of an overlay, as {@code make deploy} renders them (no cluster needed). */
+    static String kustomize(Kube kube, Path overlay) throws IOException, InterruptedException {
+        return kube.run(null, Duration.ofMinutes(2), "kustomize", "--load-restrictor=LoadRestrictionsNone",
+                overlay.toString());
     }
 
     /** Overlay {@code out/overlays/<name>}: the overlay being sized plus {@code patches}. */
@@ -541,6 +581,9 @@ public final class InfraProver {
         r.put("namespace", o.namespace());
         r.put("profile", o.profile());
         r.put("rounds", o.rounds());
+        r.put("minLoadSeconds", o.minLoadSeconds());
+        r.set("images", JSON.valueToTree(o.images()));
+        r.set("codeFixes", JSON.valueToTree(o.codeFixes()));
         r.put("startedAt", started.toString());
         r.put("minutes", Duration.between(started, Instant.now()).toMinutes());
         ObjectNode b = r.putObject("baseline");

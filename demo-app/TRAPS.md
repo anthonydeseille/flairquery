@@ -96,6 +96,26 @@ lessons, both fixed: 14 ignored the pod a rolling update adds (4 x 14 = 56 > 43)
 showed the failure. Applying the fix is itself a rolling update, whose first new pod may be refused while the old pods
 hold their connections: scale the workload down first if it blocks (not replayed).
 
+### Phase 6 scorecard: proposed as merge requests (`mr-infra`, measured after the code fixes)
+
+Replayed again on `flairquery/demo-app:fixed` (the demo with the three code fixes `mr` selects: traps 1, 2, 4, 6),
+each load phase lasting at least 120 s:
+
+| Overlay | Patches proven together | Not included | Merge request |
+|---|---|---|---|
+| dev | demo-app CPU limit 500m -> 1 -> 2 (I3), PostgreSQL CPU limit 1 -> 2 (throttled 14 % under load once the app is fast), `MaxRAMPercentage=55` (I1), `work_mem=32MB` (I4), demo-app requests 25m/64Mi -> 650m/512Mi (I2) | PostgreSQL CPU request 100m -> 475m: rejected, demo-app's CPU p95 then measured at 1553m for the 650m just accepted (a new finding); I5 not reported on the fixed code | `flairquery/infra-dev`, merge after the 3 code merge requests |
+| pool-overflow | `HIKARI_MAX_POOL` 20 -> 10 (I6) | — | `flairquery/infra-pool-overflow`: rolling update stuck without it (60 connections refused), complete with it (0 refused, 0 HTTP 5xx, 2 of 3378 requests unanswered while pods stopped) |
+
+p95 on the fixed code, before -> after the dev sizing: `/authors` 105 -> 37 ms, `/books/titles` 177 -> 45 ms,
+`/reviews/ranking` 125 -> 47 ms (the replay's own noise on those paths: 42 %, 36 %, 46 %). Both merge requests apply
+on the sandbox, alone and together, and every overlay still renders.
+
+Found while writing them, and fixed: with the fixed code a 60-round phase lasted ~70 s, too short for 4 CPU samples;
+the requests rule stayed silent (even on the memory, 64Mi for 400 MiB) and the prover reported I2 as resolved. The
+load now lasts at least 120 s, the memory is judged without CPU samples, and a CPU rule silent for lack of samples
+is "not measurable". And `pool-overflow` set the pool by position (`env/3`): on top of a sized dev overlay it would
+have changed another variable; it now patches the variable by name.
+
 Found while replaying, and fixed: the collector computed CPU rates on its own clock while the kubelet serves cached
 cAdvisor values (refreshed every 10-15 s): a 10 s interval read 0 or twice the usage (p95 697m under a 500m limit);
 rates now use the kubelet's own timestamps. A CPU request recommended above the limit (refused by Kubernetes) is
