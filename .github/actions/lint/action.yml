@@ -10,7 +10,7 @@ inputs:
     description: "none (warnings only) or never-read (fail the job on a warning)"
     default: none
   base:
-    description: Base commit to compare with (default: the pull request's base)
+    description: "Base commit to compare with (default: the pull request's base)"
     default: ""
 runs:
   using: composite
