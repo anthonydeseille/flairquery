@@ -132,7 +132,7 @@ Pull request mode done: base and head linted, only the transitions reported (new
 read: warnings), as GitHub annotations through the composite action `.github/actions/lint`. Per endpoint done
 (`make lint ENDPOINT="GET /books"`): call graph from the controller method with JavaParser + its symbol solver,
 joined with the agent's profile when given (`AGENT=`), which picks the candidate fix. On the demo the endpoints
-found are those of the agent's `USELESS_EAGER` findings. Next: name the endpoints in the pull request warnings.
+found are those of the agent's `USELESS_EAGER` findings. The pull request warnings name the endpoints loading the association and those the change affects.
 - Static, the main detection: to-one associations left EAGER (default or explicit) and where they are read
   (services, mappers), with three answers: never read, read, undetermined (entity serialized directly by
   Jackson, reflection mappers such as ModelMapper / `BeanUtils`)

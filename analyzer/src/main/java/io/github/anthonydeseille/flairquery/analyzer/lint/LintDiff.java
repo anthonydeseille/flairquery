@@ -27,9 +27,69 @@ public final class LintDiff {
 
     /** One change; {@code site} is where to annotate (null when the association is gone from the head). */
     public record Change(Kind kind, boolean warning, String association, Verdict before, Verdict after,
-                         Site site, String message) { }
+                         Site site, String message, Map<String, Verdict> endpoints) {
+        Change(Kind kind, boolean warning, String association, Verdict before, Verdict after, Site site, String message) {
+            this(kind, warning, association, before, after, site, message, Map.of());
+        }
+    }
 
     private LintDiff() { }
+
+    /**
+     * The same, each change naming the endpoints of the head that load the association and whether they read it
+     * ({@link EndpointLint}), and those on which this change turned it from read to never read, or the reverse.
+     */
+    public static List<Change> compare(List<Finding> base, List<Finding> head,
+                                       List<EndpointLint.Report> baseEndpoints, List<EndpointLint.Report> headEndpoints) {
+        Map<String, Map<String, Verdict>> before = perEndpoint(baseEndpoints);
+        Map<String, Map<String, Verdict>> after = perEndpoint(headEndpoints);
+        List<Change> out = new ArrayList<>();
+        for (Change c : compare(base, head)) {
+            Map<String, Verdict> now = after.getOrDefault(c.association(), Map.of());
+            Map<String, Verdict> was = before.getOrDefault(c.association(), Map.of());
+            String summary = c.kind() == Kind.NO_LONGER_EAGER ? "" : endpoints(now, was);
+            out.add(new Change(c.kind(), c.warning(), c.association(), c.before(), c.after(), c.site(),
+                    summary.isEmpty() ? c.message() : c.message() + "\n" + summary, now));
+        }
+        return out;
+    }
+
+    /** Association -> endpoint -> verdict on that endpoint. */
+    static Map<String, Map<String, Verdict>> perEndpoint(List<EndpointLint.Report> reports) {
+        Map<String, Map<String, Verdict>> out = new LinkedHashMap<>();
+        for (EndpointLint.Report r : reports) {
+            for (EndpointLint.Use u : r.uses()) {
+                out.computeIfAbsent(u.association().association(), k -> new java.util.TreeMap<>()).put(r.endpoint(), u.verdict());
+            }
+        }
+        return out;
+    }
+
+    /** "Endpoints: never read on A, B; read on C. Changed: D read -> never read." */
+    static String endpoints(Map<String, Verdict> now, Map<String, Verdict> was) {
+        if (now.isEmpty() && was.isEmpty()) return "Endpoints: none loads it.";
+        List<String> parts = new ArrayList<>();
+        for (Verdict v : Verdict.values()) {
+            List<String> e = now.entrySet().stream().filter(x -> x.getValue() == v).map(Map.Entry::getKey).toList();
+            if (!e.isEmpty()) parts.add(v.name().toLowerCase(java.util.Locale.ROOT).replace('_', ' ') + " on " + names(e));
+        }
+        List<String> changed = new ArrayList<>();
+        for (Map.Entry<String, Verdict> x : now.entrySet()) {
+            Verdict b = was.get(x.getKey());
+            if (b != null && b != x.getValue()) changed.add(x.getKey() + " " + word(b) + " -> " + word(x.getValue()));
+        }
+        for (String e : was.keySet()) if (!now.containsKey(e)) changed.add(e + " no longer loads it");
+        String out = parts.isEmpty() ? "Endpoints: none loads it any more." : "Endpoints: " + String.join("; ", parts) + ".";
+        return changed.isEmpty() ? out : out + " Changed by this change: " + names(changed) + ".";
+    }
+
+    private static String word(Verdict v) {
+        return v.name().toLowerCase(java.util.Locale.ROOT).replace('_', ' ');
+    }
+
+    private static String names(List<String> l) {
+        return String.join(", ", l.subList(0, Math.min(5, l.size()))) + (l.size() > 5 ? " and " + (l.size() - 5) + " more" : "");
+    }
 
     public static List<Change> compare(List<Finding> base, List<Finding> head) {
         Map<String, Finding> before = index(base);

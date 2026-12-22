@@ -786,6 +786,14 @@ are already `LAZY`.
 | `NOW_UNDETERMINED`: e.g. the entity now returned by a controller | notice | the new controller method or mapper |
 | `NO_LONGER_EAGER`: made `LAZY` or removed | notice | — |
 
+Each change names the endpoints that load the association after the change and whether they read it, and
+those on which the change turned it from read to never read (computed as with `--endpoint`, below):
+
+```
+WARNING NO_LONGER_READ    Book.publisher (@ManyToOne left EAGER (JPA default)) is no longer read: read before this change, at BookService.java:3 -> fetch = FetchType.LAZY
+                          Endpoints: never read on GET /books, GET /books/{id}. Changed by this change: GET /books/{id} read -> never read.
+```
+
 The composite action [`.github/actions/lint`](.github/actions/lint/action.yml) builds the analyzer, checks out
 the pull request's base in a worktree and prints the changes as GitHub annotations on the pull request's files,
 plus a job summary. Warnings only, unless `fail-on: never-read`:

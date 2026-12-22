@@ -161,6 +161,48 @@ class LintDiffTest {
     }
 
     @Test
+    void theEndpointsLoadingTheAssociationAreNamed() throws Exception {
+        String controller = """
+                package com.x.web;
+                @RestController
+                class BookController {
+                    private final com.x.service.BookRepository books;
+                    private final com.x.service.BookService service;
+                    @GetMapping("/books") public int list() { return books.findAll().size(); }
+                    @GetMapping("/books/{id}") public String one(long id) { return service.name(books.findById(id).get()); }
+                }
+                """;
+        String repository = "package com.x.service; public interface BookRepository extends JpaRepository<com.x.domain.Book, Long> { }";
+        Map<String, String> before = Map.of("domain/Book.java", BOOK, "service/BookService.java", SERVICE,
+                "service/BookRepository.java", repository, "web/BookController.java", controller);
+        Map<String, String> after = new java.util.HashMap<>(before);
+        after.put("service/BookService.java", "package com.x.service; class BookService { String name(com.x.domain.Book b) { return \"\"; } }");
+        Path b = tree("base", before);
+        Path h = tree("head", after);
+        EndpointLint lb = new EndpointLint(b, List.of());
+        EndpointLint lh = new EndpointLint(h, List.of());
+        List<LintDiff.Change> changes = LintDiff.compare(lb.application(), lh.application(), lb.run(), lh.run());
+        assertThat(changes).singleElement().satisfies(c -> {
+            assertThat(c.kind()).isEqualTo(NO_LONGER_READ);
+            assertThat(c.endpoints()).containsExactly(Map.entry("GET /books", EagerLint.Verdict.NEVER_READ),
+                    Map.entry("GET /books/{id}", EagerLint.Verdict.NEVER_READ));
+            assertThat(c.message()).endsWith("\nEndpoints: never read on GET /books, GET /books/{id}."
+                    + " Changed by this change: GET /books/{id} read -> never read.");
+        });
+    }
+
+    @Test
+    void endpointSummary() {
+        var never = EagerLint.Verdict.NEVER_READ;
+        var read = EagerLint.Verdict.READ;
+        assertThat(LintDiff.endpoints(Map.of(), Map.of())).isEqualTo("Endpoints: none loads it.");
+        assertThat(LintDiff.endpoints(new java.util.TreeMap<>(Map.of("GET /a", never, "GET /b", read)), Map.of("GET /c", read)))
+                .isEqualTo("Endpoints: never read on GET /a; read on GET /b. Changed by this change: GET /c no longer loads it.");
+        assertThat(LintDiff.endpoints(Map.of(), Map.of("GET /c", read)))
+                .isEqualTo("Endpoints: none loads it any more. Changed by this change: GET /c no longer loads it.");
+    }
+
+    @Test
     void annotationEscaping() {
         assertThat(LintCommand.data("a%b\nc")).isEqualTo("a%25b%0Ac");
         assertThat(LintCommand.property("x: y, z")).isEqualTo("x%3A y%2C z");

@@ -84,8 +84,10 @@ public final class LintCommand {
 
     static int diff(Path source, Path base, Map<String, String> opt, String failOn, String format) throws Exception {
         List<Path> jars = EndpointLintCommand.jars(opt.get("classpath"));
-        List<EagerLint.Finding> head = new EndpointLint(source, jars).application();
-        List<LintDiff.Change> changes = LintDiff.compare(new EndpointLint(base, jars).application(), head);
+        EndpointLint after = new EndpointLint(source, jars);
+        EndpointLint before = new EndpointLint(base, jars);
+        List<EagerLint.Finding> head = after.application();
+        List<LintDiff.Change> changes = LintDiff.compare(before.application(), head, before.run(), after.run());
         Path out = Path.of(opt.getOrDefault("out", "target/lint"));
         Files.createDirectories(out);
         ObjectMapper m = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
@@ -97,6 +99,8 @@ public final class LintCommand {
                     .put("before", c.before() == null ? null : c.before().name())
                     .put("after", c.after() == null ? null : c.after().name()).put("message", c.message());
             if (c.site() != null) site(o.putObject("site"), c.site());
+            ObjectNode e = o.putObject("endpoints");
+            c.endpoints().forEach((k, v) -> e.put(k, v.name()));
         }
         m.writeValue(out.resolve("lint-diff.json").toFile(), list);
         String prefix = prefix(source);
@@ -114,7 +118,8 @@ public final class LintCommand {
                         .replace('_', ' '))).append("::").append(data(c.message()));
                 System.out.println(cmd);
             } else {
-                System.out.printf("%-7s %-17s %s%s%n", level.toUpperCase(java.util.Locale.ROOT), c.kind(), c.message(),
+                System.out.printf("%-7s %-17s %s%s%n", level.toUpperCase(java.util.Locale.ROOT), c.kind(),
+                        c.message().replace("\n", "\n                          "),
                         c.site() == null ? "" : "  (" + prefix + c.site().file() + ":" + c.site().line() + ")");
             }
         }
@@ -133,7 +138,7 @@ public final class LintCommand {
                 md.append("| ").append(c.warning() ? "⚠️" : "ℹ️").append(" | ").append(c.kind()).append(" | `")
                         .append(c.association()).append("` | ")
                         .append(c.site() == null ? "" : "`" + prefix + c.site().file() + ":" + c.site().line() + "`")
-                        .append(" | ").append(c.message().replace("|", "\\|")).append(" |\n");
+                        .append(" | ").append(c.message().replace("|", "\\|").replace("\n", "<br>")).append(" |\n");
             }
         }
         md.append("\n\n").append(head.size()).append(" association(s) left EAGER after the change (")
