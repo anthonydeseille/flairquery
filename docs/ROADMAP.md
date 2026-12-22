@@ -96,6 +96,7 @@ fixes, `make image-fixed` + `FIXED=1`; sandbox with `deploy/`) done: `infra-dev`
 (I6). Step 5 (trap scorecard "proposed as a merge request", `InfraMrScorecard`: 5/5 infrastructure traps in 2
 merge requests, I5 not triggered on profile S, witness clean; a finding of one baseline run only is intermittent;
 asserted from the frozen replays) done: release 0.6.0. Next: static fetch analysis (`lint`), then phase 7.
+`lint` (static EAGER analysis: whole application, pull requests, per endpoint) done: release 0.7.0.
 - API pods: requests/limits from the real p95, CPU throttling, JVM heap/GC,
   `MaxRAMPercentage` consistent with the memory limit; VPA in recommendation mode as a source
 - Database: `work_mem` (from `temp_blks_written`), `shared_buffers`, `effective_cache_size`
